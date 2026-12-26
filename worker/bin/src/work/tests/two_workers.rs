@@ -2129,6 +2129,18 @@ mod slowed {
             self.0.worker_at(worker)
         }
 
+        fn straddled(&self, machine: &MachineId) -> Option<crate::work::straddle::Straddled> {
+            self.0.straddled(machine)
+        }
+
+        fn straddle_guest(&self) -> Option<crate::work::straddle::Guest> {
+            self.0.straddle_guest()
+        }
+
+        fn straddle_key(&self, machine: &MachineId, nonce: &[u8]) -> Option<[u8; 32]> {
+            self.0.straddle_key(machine, nonce)
+        }
+
         fn peer(&self, worker: &NodeName) -> Option<crate::peers::Client> {
             self.0.peer(worker)
         }
