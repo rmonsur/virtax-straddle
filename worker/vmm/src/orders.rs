@@ -100,6 +100,16 @@ fn with_msrs(answered: &mut proto::HoldingAnswer, msrs: Vec<u32>) {
     }
 }
 
+/// Refuses what only one side of a machine on two servers would do.
+fn on_one_server(what: &str) -> Result<(), Status> {
+    match crate::vm::straddle::side() {
+        None => Ok(()),
+        Some(_) => Err(Status::failed_precondition(format!(
+            "a machine on two servers cannot {what} yet"
+        ))),
+    }
+}
+
 /// What the vmm says of a machine that switched itself off.
 const SWITCHED_OFF: &str = "the machine switched itself off";
 
@@ -1117,6 +1127,24 @@ impl vmm_server::Vmm for Orders {
         .await
     }
 
+    async fn share(
+        &self,
+        request: Request<proto::ShareRequest>,
+    ) -> Result<Response<proto::Spare>, Status> {
+        let asked = request.into_inner();
+        self.blocking(move |shared| {
+            if matches!(*lock(&shared.holding), Holding::Busy(_)) {
+                return Err(Status::failed_precondition(
+                    "this vmm already has a machine",
+                ));
+            }
+            crate::vm::straddle::share(asked)
+                .map_err(|error| Status::invalid_argument(format!("{error:#}")))?;
+            Ok(Response::new(proto::Spare::default()))
+        })
+        .await
+    }
+
     async fn take(
         &self,
         request: Request<proto::TakeRequest>,
@@ -1255,6 +1283,7 @@ impl vmm_server::Vmm for Orders {
         &self,
         request: Request<proto::PrepareRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
+        on_one_server("be moved")?;
         let began = std::time::Instant::now();
         let request = request.into_inner();
         let built = request.built.unwrap_or_default();
@@ -1407,6 +1436,7 @@ impl vmm_server::Vmm for Orders {
                 return Err(wrong_phase(held.phase));
             }
             held.vm = None;
+            crate::vm::straddle::leave();
             held.phase = Phase::Stopped;
             let reply = busy(held);
             shared.publish(&holding);
@@ -1419,6 +1449,7 @@ impl vmm_server::Vmm for Orders {
         &self,
         _request: Request<proto::PauseRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
+        on_one_server("be paused")?;
         self.blocking(|shared| {
             let mut holding = lock(&shared.holding);
             let Holding::Busy(held) = &mut *holding else {
@@ -1477,6 +1508,7 @@ impl vmm_server::Vmm for Orders {
         &self,
         _request: Request<proto::SaveRequest>,
     ) -> Result<Response<proto::Saved>, Status> {
+        on_one_server("be saved")?;
         self.blocking(|shared| {
             let mut holding = lock(&shared.holding);
             let Holding::Busy(held) = &mut *holding else {
@@ -1722,6 +1754,7 @@ impl vmm_server::Vmm for Orders {
         &self,
         request: Request<proto::ResizeRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
+        on_one_server("change its size")?;
         let proto::ResizeRequest { cpus, memory } = request.into_inner();
         self.blocking(move |shared| {
             let mut holding = lock(&shared.holding);
@@ -1788,6 +1821,7 @@ impl vmm_server::Vmm for Orders {
         &self,
         request: Request<proto::PlugRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
+        on_one_server("be given a device")?;
         let plug = request
             .into_inner()
             .plug

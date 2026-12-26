@@ -2769,6 +2769,7 @@ fn asked_about(asked: &crate::peers::Asked) -> MachineId {
         Asked::Pushed { request, .. } => MachineId::from(request.machine.as_str()),
         Asked::Redirect { request, .. } => MachineId::from(request.machine.as_str()),
         Asked::Carry { request, .. } => MachineId::from(request.machine.as_str()),
+        Asked::Lend { request, .. } => MachineId::from(request.machine.as_str()),
     }
 }
 
@@ -3522,6 +3523,10 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
             } => Box::pin(async move {
                 let done = shared.redirected_here(&request);
                 let _ = redirected.send(done.map_err(|error| format!("{error:#}")));
+            }),
+            Asked::Lend { request, lent } => Box::pin(async move {
+                let done = shared.lend(request).await;
+                let _ = lent.send(done.map_err(|error| format!("{error:#}")));
             }),
             Asked::Carry { request, carried } => Box::pin(async move {
                 let done = shared.carried_here(&request);
@@ -8089,7 +8094,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             | Asked::Run { .. }
             | Asked::Pushed { .. }
             | Asked::Redirect { .. }
-            | Asked::Carry { .. } => {
+            | Asked::Carry { .. }
+            | Asked::Lend { .. } => {
                 bail!(
                     "a moving machine's last, its run, its disks and its packets are handled by tasks of their own"
                 )
@@ -10297,6 +10303,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         };
         let mut begin_started_at = None;
         let started = async {
+            let request = self
+                .shared
+                .on_two_servers(id, wanted, &mut orders, request)
+                .await?;
             let took = orders.take(request.clone()).await;
             let took = match (took, point.filter(|_| carried_on)) {
                 (Err(status), Some(point)) => {
@@ -13240,6 +13250,7 @@ mod module_calls;
 mod redirect;
 pub mod runs;
 mod stopping;
+pub mod straddle;
 mod straight;
 mod switch;
 mod undo;

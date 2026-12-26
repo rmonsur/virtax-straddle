@@ -187,8 +187,8 @@ pub fn make(backing: &Backing, size: u64, more: u64) -> anyhow::Result<Made> {
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let guest = GuestMemoryMmap::from_regions(regions)?;
-    if let Some(server) = server {
-        super::straddle::attach(&guest, server)?;
+    if server.is_some() {
+        super::straddle::attach(&guest)?;
     }
     Ok(Made {
         guest,

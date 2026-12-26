@@ -51,12 +51,38 @@ impl Interceptor for Check {
     }
 }
 
+/// The key of the two workers that run `machine` together, for the one start
+/// that `nonce` is of. Both make it, so that it is never sent.
+pub fn key_of_two(key: &NodeKey, machine: &str, nonce: &[u8]) -> [u8; 32] {
+    let mut made = [0; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(b"virtax straddle"), key.expose().as_bytes())
+        .expand_multi_info(
+            &[&nonce.len().to_le_bytes(), nonce, machine.as_bytes()],
+            &mut made,
+        )
+        .expect("32 bytes is a length HKDF-SHA256 can give");
+    made
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn key(text: &str) -> NodeKey {
         toml::Value::String(text.to_owned()).try_into().unwrap()
+    }
+
+    #[test]
+    fn two_workers_make_the_same_key_and_no_other_start_or_machine_has_it() {
+        let made = key_of_two(&key("node"), "mch_a", &[1; 16]);
+        assert_eq!(made, key_of_two(&key("node"), "mch_a", &[1; 16]));
+        for other in [
+            key_of_two(&key("other"), "mch_a", &[1; 16]),
+            key_of_two(&key("node"), "mch_b", &[1; 16]),
+            key_of_two(&key("node"), "mch_a", &[2; 16]),
+        ] {
+            assert_ne!(made, other);
+        }
     }
 
     #[test]

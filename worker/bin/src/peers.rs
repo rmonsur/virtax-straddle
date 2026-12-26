@@ -79,6 +79,12 @@ pub enum Asked {
         request: wire::PushedRequest,
         followed: oneshot::Sender<Result<wire::PushedAnswer, String>>,
     },
+    /// Another worker starts a machine on two workers, and this is the second.
+    /// Answered by a task of its own.
+    Lend {
+        request: wire::LendRequest,
+        lent: oneshot::Sender<Result<u16, String>>,
+    },
 }
 
 #[derive(Debug)]
@@ -633,6 +639,23 @@ impl Workers for Peers {
             .map_err(|_| Status::unavailable("this worker stopped before it followed the disk"))?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(answer))
+    }
+
+    async fn lend(
+        &self,
+        request: Request<wire::LendRequest>,
+    ) -> Result<Response<wire::LendAnswer>, Status> {
+        let (lent, answered) = oneshot::channel();
+        self.ask(Asked::Lend {
+            request: request.into_inner(),
+            lent,
+        })
+        .await?;
+        let port = answered
+            .await
+            .map_err(|_| Status::unavailable("this worker stopped before it ran its side"))?
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(wire::LendAnswer { port: port.into() }))
     }
 }
 

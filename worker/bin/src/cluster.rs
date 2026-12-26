@@ -426,6 +426,22 @@ pub trait Cluster: Send + Sync + 'static {
         None
     }
 
+    /// The other worker of `machine`, when it is to run on two.
+    fn straddled(&self, _machine: &MachineId) -> Option<crate::work::straddle::Straddled> {
+        None
+    }
+
+    /// What a machine on two workers boots here.
+    fn straddle_guest(&self) -> Option<crate::work::straddle::Guest> {
+        None
+    }
+
+    /// The key of `machine`'s two sides for the start that `nonce` is of:
+    /// none in a cluster without a node key.
+    fn straddle_key(&self, _machine: &MachineId, _nonce: &[u8]) -> Option<[u8; 32]> {
+        None
+    }
+
     /// Whether `worker` runs `machine`, as it answers (Reach.Runs): none
     /// when it cannot tell or does not answer.
     fn runs_there(

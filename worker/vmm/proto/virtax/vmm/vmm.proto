@@ -8,6 +8,9 @@ import "virtax/vmm/saved.proto";
 service Vmm {
   rpc Holding(HoldingRequest) returns (HoldingAnswer);
   rpc Hold(HoldRequest) returns (Spare);
+  // Before Take: the machine this vmm is about to take runs on two servers,
+  // and this vmm is one of its two sides.
+  rpc Share(ShareRequest) returns (Spare);
   rpc Take(TakeRequest) returns (Busy);
   rpc Start(StartRequest) returns (Busy);
   rpc Prepare(PrepareRequest) returns (Busy);
@@ -177,6 +180,26 @@ message Fittings {
   // arm64: the machine's interrupt controller; unset is gic-v3, as every
   // arm64 machine had before. A vmm refuses one its host's KVM does not give.
   virtax.vmm.saved.InterruptController interrupt_controller = 9;
+}
+
+// One side of a machine on two servers (Straddle).
+message ShareRequest {
+  enum Side {
+    // Runs the first processor and has the machine's devices.
+    SIDE_FIRST = 0;
+    // Runs the second processor, and waits for the first side.
+    SIDE_SECOND = 1;
+  }
+  string machine = 1;
+  Side side = 2;
+  // Where the second side listens, address:port.
+  string at = 3;
+  // How much of the machine's memory has the second side as its home.
+  uint64 lent_mib = 4;
+  // The most each side holds of the other's memory at a time.
+  uint64 borrow_mib = 5;
+  // 32 bytes that only the machine's two sides know. Never logged.
+  bytes key = 6;
 }
 
 message TakeRequest {

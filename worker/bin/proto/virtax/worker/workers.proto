@@ -33,6 +33,27 @@ service Workers {
   // they are, for a worker getting ready to take the machine that does not
   // have them. Refused with NoSuchAssets for a name no machine here sees.
   rpc Assets(AssetsRequest) returns (stream AssetsChunk);
+  // A machine on two workers (Straddle): the worker it is on asks another to
+  // run its second processor and to hold half of its memory.
+  rpc Lend(LendRequest) returns (LendAnswer);
+}
+
+message LendRequest {
+  string machine = 1;
+  uint32 cpus = 2;
+  uint64 memory = 3;
+  // The name of the machine's boot block.
+  string block = 4;
+  // The address of the worker asked, as the cluster has it.
+  string at = 5;
+  // Fresh for each start. Both workers make the machine's key of it, the
+  // machine's id and the cluster's node key; the key itself is never sent.
+  bytes nonce = 6;
+}
+
+message LendAnswer {
+  // Where the worker asked waits for the one that asks.
+  uint32 port = 1;
 }
 
 message AssetsRequest {

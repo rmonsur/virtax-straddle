@@ -1,8 +1,10 @@
 //! Boots a kernel and an initramfs in one vmm and shows the machine's
 //! console, until the machine switches itself off.
 //!
-//! `straddle-boot VMM KERNEL INITRAMFS DISK MEMORY_MIB [CPUS]`. What the vmm
-//! reads from its environment, such as STRADDLE_PEER, is passed on to it.
+//! `straddle-boot VMM KERNEL INITRAMFS DISK MEMORY_MIB [CPUS]`. The machine is
+//! on two servers when STRADDLE_PEER says where the second one listens, and on
+//! the second one when STRADDLE_LISTEN says where to listen. Both then need
+//! STRADDLE_LENT_MIB, STRADDLE_BORROW_MIB and STRADDLE_KEY_FILE.
 
 use std::error::Error;
 use std::io::Write;
@@ -15,7 +17,28 @@ use virtax_program::testing::{Running, unix};
 use virtax_vmm::vmm_client::VmmClient;
 use virtax_vmm::*;
 
+const MACHINE: &str = "straddle";
 const COMMAND_LINE: &str = "console=ttyS0 reboot=k panic=-1 no_timer_check nokaslr";
+
+fn setting(name: &str) -> Result<String, String> {
+    std::env::var(name).map_err(|_| format!("{name} is not set"))
+}
+
+fn side() -> Result<Option<ShareRequest>, Box<dyn Error>> {
+    let (side, at) = match (setting("STRADDLE_PEER"), setting("STRADDLE_LISTEN")) {
+        (Ok(peer), _) => (share_request::Side::First, peer),
+        (_, Ok(listen)) => (share_request::Side::Second, listen),
+        _ => return Ok(None),
+    };
+    Ok(Some(ShareRequest {
+        machine: MACHINE.into(),
+        side: side.into(),
+        at,
+        lent_mib: setting("STRADDLE_LENT_MIB")?.parse()?,
+        borrow_mib: setting("STRADDLE_BORROW_MIB")?.parse()?,
+        key: std::fs::read(setting("STRADDLE_KEY_FILE")?)?,
+    }))
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -46,9 +69,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let started = Instant::now();
     let extra = std::env::var("STRADDLE_CMDLINE").unwrap_or_default();
+    if let Some(asked) = side()? {
+        vmm.share(asked).await?;
+    }
     vmm.take(TakeRequest {
         machine: Some(machine::Machine {
-            id: "straddle".into(),
+            id: MACHINE.into(),
             cpus,
             memory,
             most: Some(machine::Most { cpus, memory }),

@@ -122,6 +122,7 @@ impl Fitted {
 
 pub struct Real {
     proof: virtax_cluster::proof::NodeProof,
+    node_key: Option<virtax_cluster::configuration::NodeKey>,
     node: NodeName,
     /// This program's incarnation, which stamps each of its reports: above
     /// the last the cluster applied for this worker, as its keep had it at
@@ -496,6 +497,7 @@ impl Real {
     ) -> anyhow::Result<Arc<Self>> {
         let name = NodeName::from(node.name().as_str());
         let proof = virtax_cluster::proof::NodeProof::new(common.node_key.as_ref());
+        let node_key = common.node_key.clone();
         if common.controls.is_empty() {
             anyhow::bail!("the configuration names no control node");
         }
@@ -573,6 +575,7 @@ impl Real {
             #[cfg(test)]
             unsure_once: std::sync::atomic::AtomicBool::new(false),
             proof: proof.clone(),
+            node_key,
             triggers,
             resolved: Arc::default(),
         });
@@ -2703,6 +2706,28 @@ impl Cluster for Real {
                 cluster::learner::Kind::Worker(found) => found.at.parse().ok(),
                 cluster::learner::Kind::Ingress(_) => None,
             })
+    }
+
+    fn straddled(&self, machine: &MachineId) -> Option<crate::work::straddle::Straddled> {
+        let merged = self.cluster.repository().merged();
+        let placed = merged
+            .table::<virtax_cluster::state::Machines>()
+            .get(&machine.0)?;
+        let with = placed.labels.get(crate::work::straddle::WITH)?;
+        Some(crate::work::straddle::Straddled {
+            with: NodeName::from(with.as_str()),
+            guest: self.straddle_guest()?,
+        })
+    }
+
+    fn straddle_guest(&self) -> Option<crate::work::straddle::Guest> {
+        Some(crate::work::straddle::Guest::beside(&self.fitted.kernel))
+    }
+
+    fn straddle_key(&self, machine: &MachineId, nonce: &[u8]) -> Option<[u8; 32]> {
+        self.node_key
+            .as_ref()
+            .map(|key| virtax_cluster::proof::key_of_two(key, &machine.0, nonce))
     }
 
     fn peer(&self, worker: &NodeName) -> Option<crate::peers::Client> {
