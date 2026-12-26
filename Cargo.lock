@@ -4716,6 +4716,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "straddle"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6178,6 +6185,7 @@ dependencies = [
  "prost",
  "protox",
  "sha2 0.11.1",
+ "straddle",
  "tempfile",
  "thiserror",
  "tokio",
