@@ -113,6 +113,7 @@ fn stopped_by(held: &mut Held, ending: Ending) {
         }
         Ending::PowerOff => {
             tracing::info!(machine = %held.machine.id, "the machine powered itself off");
+            crate::vm::straddle::leave();
             held.why_ended = Some(String::from(SWITCHED_OFF));
             held.faulted = false;
         }

@@ -202,12 +202,25 @@ impl Processors {
             .collect();
         let mut running = Vec::with_capacity(vcpus.len());
         for (id, vcpu) in vcpus.iter().cloned().enumerate() {
+            if !super::straddle::runs(id) {
+                continue;
+            }
             let gate = gate.clone();
             let buses = buses.clone();
             let endings = endings.clone();
             let thread = std::thread::Builder::new()
                 .name(format!("virtax-cpu-{id}"))
-                .spawn(move || run(id, vcpu, &gate, &buses, &endings))?;
+                .spawn(move || {
+                    let stopped = || gate.wanted() == Wanted::Stop;
+                    match super::straddle::wait_for_start(id, &vcpu, stopped) {
+                        Ok(()) => run(id, vcpu, &gate, &buses, &endings),
+                        Err(error) => {
+                            let _ = endings.send(Ending::Crash(format!(
+                                "a processor cannot start: {error:#}"
+                            )));
+                        }
+                    }
+                })?;
             running.push(Processor { thread });
         }
         Ok(Self {

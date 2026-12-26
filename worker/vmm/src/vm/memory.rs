@@ -51,6 +51,9 @@ const PAGE: u64 = 4096;
 pub enum Giver {
     Punch(Arc<File>),
     Release(Arc<Memory>),
+    /// Gives nothing back: another server keeps track of the pages, and a page
+    /// that went away here would be missing for good.
+    Keep,
 }
 
 impl Giver {
@@ -69,6 +72,7 @@ impl Giver {
 
     pub fn give_back(&self, offset: u64, length: u64) -> u64 {
         match self {
+            Self::Keep => 0,
             Self::Punch(file) => {
                 let (Ok(start), Ok(size)) = (i64::try_from(offset), i64::try_from(length)) else {
                     return 0;
@@ -137,6 +141,7 @@ pub struct Made {
 pub fn make(backing: &Backing, size: u64, more: u64) -> anyhow::Result<Made> {
     let mut more = more;
     let whole = size + more;
+    let server = super::straddle::side().filter(|_| matches!(backing, Backing::Plain));
     let (file, giver) = match backing {
         Backing::Plain => {
             let file = Arc::new(plain(whole)?);
@@ -156,7 +161,7 @@ pub fn make(backing: &Backing, size: u64, more: u64) -> anyhow::Result<Made> {
             (file.clone(), Giver::Punch(file.clone()))
         }
     };
-    let giver = Arc::new(giver);
+    let giver = Arc::new(if server.is_some() { Giver::Keep } else { giver });
     let growth = (more > 0).then(|| Region {
         at: arch::growth(size),
         size: more,
@@ -181,8 +186,12 @@ pub fn make(backing: &Backing, size: u64, more: u64) -> anyhow::Result<Made> {
                 .context("a stretch of memory does not fit its place")
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    let guest = GuestMemoryMmap::from_regions(regions)?;
+    if let Some(server) = server {
+        super::straddle::attach(&guest, server)?;
+    }
     Ok(Made {
-        guest: GuestMemoryMmap::from_regions(regions)?,
+        guest,
         growth,
         giver,
     })

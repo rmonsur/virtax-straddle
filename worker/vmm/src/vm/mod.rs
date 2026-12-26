@@ -7,6 +7,7 @@ pub mod memory;
 pub mod pci;
 pub mod processors;
 pub mod serial;
+pub mod straddle;
 pub mod vcpu;
 pub mod virtio;
 
@@ -1051,6 +1052,7 @@ impl Built {
             Arc::new(Mutex::new(processors::Registers(presence.clone()))),
         );
         arch::watch(&presence, &guest, &vm);
+        let (ports, mmio) = straddle::buses(&vm, ports, mmio)?;
         let buses = Arc::new(Buses {
             ports,
             memory: mmio,
@@ -1207,6 +1209,7 @@ impl Built {
             maker.joins.hold();
         }
         gate.set(wanted);
+        straddle::run(&vm, &vcpus, &buses)?;
         let processors = Processors::start(gate, vcpus, buses.clone(), endings)?;
         steps.mark("started");
         if how == How::Carried {
@@ -1365,16 +1368,25 @@ impl Vm {
             Beginning::Boot => {
                 let shape = Shape::of_machine(setup.machine)?;
                 let mut built = Built::make(setup, shape, false)?;
-                comeback::booted(&built.guest)?;
-                let entry = arch::boot(
-                    &built.guest,
-                    built.shape.size,
-                    built.shape.cpus()?,
-                    built.room,
-                    &built.fittings.boot,
-                    built.machine.id.as_str(),
-                    &built.irqchip,
-                )?;
+                // The machine's memory is written once, by its first server.
+                let entry = if straddle::side() == Some(::straddle::engine::Server::Second) {
+                    arch::Entry::Later
+                } else {
+                    comeback::booted(&built.guest)?;
+                    let mut how = built.fittings.boot.clone();
+                    if let crate::fitting::Boot::Kernel { command_line, .. } = &mut how {
+                        *command_line = straddle::command_line(command_line, &built.vcpus)?;
+                    }
+                    arch::boot(
+                        &built.guest,
+                        built.shape.size,
+                        built.shape.cpus()?,
+                        built.room,
+                        &how,
+                        built.machine.id.as_str(),
+                        &built.irqchip,
+                    )?
+                };
                 for (id, vcpu) in built.vcpus.iter().enumerate() {
                     arch::processor(&built.kvm, vcpu, u8::try_from(id)?, built.room.cpus, entry)?;
                 }

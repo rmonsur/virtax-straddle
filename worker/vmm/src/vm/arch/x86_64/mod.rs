@@ -349,7 +349,9 @@ pub fn boot(
 }
 
 pub fn processor(kvm: &Kvm, vcpu: &VcpuFd, id: u8, count: u8, entry: Entry) -> anyhow::Result<()> {
-    vcpu.set_cpuid2(&cpu::cpuid(kvm, u32::from(id), u32::from(count))?)?;
+    let count = u32::from(count);
+    let shown = cpu::cpuid(kvm, u32::from(id), count)?;
+    vcpu.set_cpuid2(&crate::vm::straddle::plain_features(shown, count))?;
     cpu::msrs(vcpu)?;
     match entry {
         Entry::Kernel(entry) => cpu::registers(vcpu, entry)?,
