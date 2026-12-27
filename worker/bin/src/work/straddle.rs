@@ -1,7 +1,7 @@
 //! Starts a machine on two workers at once (Straddle).
 //!
 //! A machine with the label [`WITH`] runs its first processor on the worker it
-//! is on, and its second on the worker the label names. The first asks the
+//! is on, and its second on the other worker the label names. The first asks the
 //! second for a vmm before it takes the machine, and both make the machine's
 //! key from the cluster's node key, so that no key goes over the network.
 
@@ -14,7 +14,7 @@ use virtax_vmm::share_request::Side;
 
 use super::{Shared, guard, refused, vmm};
 use crate::cluster::Cluster;
-use crate::names::MachineId;
+use crate::names::{MachineId, NodeName};
 use crate::proto as wire;
 use crate::state::Machine;
 use crate::vmm::{Orders, Processes};
@@ -24,7 +24,8 @@ mod shape;
 pub use shape::{Guest, Straddled};
 use shape::{Parts, fits, has_room, one_side};
 
-/// Names the worker that runs the machine's second processor.
+/// Names the machine's workers, with commas between them. The cluster may start
+/// a machine again on another worker than before, so both are named.
 pub const WITH: &str = "straddle.with";
 /// Where the second side listens for the first, one port for each machine.
 const PORTS: std::ops::Range<u16> = 7300..7400;
@@ -41,6 +42,17 @@ fn free_port(at: Ipv4Addr, from: u8) -> anyhow::Result<u16> {
         .take(PORTS.len())
         .find(|port| TcpListener::bind((at, *port)).is_ok())
         .with_context(|| format!("no port from {PORTS:?} is free at {at}"))
+}
+
+/// The first of the workers in `label` that is not `this` one.
+fn other_than(this: &NodeName, label: &str) -> anyhow::Result<NodeName> {
+    label
+        .split(',')
+        .map(|name| NodeName::from(name.trim()))
+        .find(|name| name != this)
+        .with_context(|| {
+            format!("the label {WITH} names only {this}, the worker the machine is on already")
+        })
 }
 
 /// The name goes into a path here.
@@ -77,10 +89,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             return Ok(request);
         };
         let parts = fits(wanted)?;
-        ensure!(
-            with != self.node(),
-            "the label {WITH} names {with}, the worker the machine is on already"
-        );
+        let with = other_than(&self.node(), &with)?;
         let at = self
             .parts
             .cluster
@@ -97,12 +106,24 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             at: at.to_string(),
             nonce: nonce.to_vec(),
         };
+        let port = self.borrow_from(&with, asked.clone()).await?;
+        orders
+            .share(share(id, Side::First, format!("{at}:{port}"), parts, key))
+            .await
+            .map_err(refused("run one side of the machine"))?;
+        tracing::info!(%id, %with, port, lent_mib = parts.lent, "the machine starts on two workers");
+        Ok(one_side(&asked, &guest))
+    }
+
+    /// Has the worker `with` start the machine's second side, and gives the
+    /// port that side waits at.
+    async fn borrow_from(&self, with: &NodeName, asked: wire::LendRequest) -> anyhow::Result<u32> {
         let mut peer = self
             .parts
             .cluster
-            .peer(&with)
+            .peer(with)
             .with_context(|| format!("worker {with} cannot be reached"))?;
-        let port = tokio::time::timeout(LENDING, peer.lend(asked.clone()))
+        let answer = tokio::time::timeout(LENDING, peer.lend(asked))
             .await
             .with_context(|| format!("worker {with} does not answer"))?
             .map_err(|status| {
@@ -110,15 +131,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     "worker {with} does not run the machine's second side: {}",
                     status.message()
                 )
-            })?
-            .into_inner()
-            .port;
-        orders
-            .share(share(id, Side::First, format!("{at}:{port}"), parts, key))
-            .await
-            .map_err(refused("run one side of the machine"))?;
-        tracing::info!(%id, %with, port, lent_mib = parts.lent, "the machine starts on two workers");
-        Ok(one_side(&asked, &guest))
+            })?;
+        Ok(answer.into_inner().port)
     }
 
     fn key_of(&self, id: &MachineId, nonce: &[u8]) -> anyhow::Result<[u8; 32]> {
@@ -150,26 +164,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .cluster
             .straddle_guest()
             .context("this worker has no guest for two servers")?;
-
-        // Apart from the vmms of this worker's own machines, which it looks
-        // through and ends when it does not know them.
-        let directory = self.parts.paths.vmms.join("straddle");
-        std::fs::create_dir_all(&directory)?;
-        let socket = directory.join(format!("{id}.sock"));
-        if socket.exists() {
-            self.parts
-                .processes
-                .end(&socket, crate::vmm::ENDING)
-                .await
-                .context("the vmm of the machine's last start is not ended")?;
-        }
         let port = free_port(at, asked.nonce[0])?;
-        self.parts.processes.spawn(&socket)?;
-        let taken = guard::Taken::new(
-            socket,
-            Arc::clone(&self.parts.processes),
-            Arc::clone(&self.gate),
-        );
+        let taken = self.vmm_for_second(&id).await?;
         let mut orders = crate::vmm::connect(taken.socket()).await?;
         orders
             .share(share(&id, Side::Second, format!("{at}:{port}"), parts, key))
@@ -181,6 +177,27 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .map_err(refused("take the machine"))?;
         tokio::spawn(run_second(id, taken, orders));
         Ok(port)
+    }
+
+    /// Apart from the vmms of this worker's own machines, which it looks
+    /// through and ends when it does not know them.
+    async fn vmm_for_second(&self, id: &MachineId) -> anyhow::Result<guard::Taken<P>> {
+        let directory = self.parts.paths.vmms.join("straddle");
+        std::fs::create_dir_all(&directory)?;
+        let socket = directory.join(format!("{id}.sock"));
+        if socket.exists() {
+            self.parts
+                .processes
+                .end(&socket, crate::vmm::ENDING)
+                .await
+                .context("the vmm of the machine's last start is not ended")?;
+        }
+        self.parts.processes.spawn(&socket)?;
+        Ok(guard::Taken::new(
+            socket,
+            Arc::clone(&self.parts.processes),
+            Arc::clone(&self.gate),
+        ))
     }
 }
 

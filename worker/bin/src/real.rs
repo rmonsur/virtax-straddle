@@ -2715,7 +2715,7 @@ impl Cluster for Real {
             .get(&machine.0)?;
         let with = placed.labels.get(crate::work::straddle::WITH)?;
         Some(crate::work::straddle::Straddled {
-            with: NodeName::from(with.as_str()),
+            with: with.clone(),
             guest: self.straddle_guest()?,
         })
     }

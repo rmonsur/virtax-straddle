@@ -123,7 +123,6 @@ fn stopped_by(held: &mut Held, ending: Ending) {
         }
         Ending::PowerOff => {
             tracing::info!(machine = %held.machine.id, "the machine powered itself off");
-            crate::vm::straddle::leave();
             held.why_ended = Some(String::from(SWITCHED_OFF));
             held.faulted = false;
         }
@@ -133,6 +132,7 @@ fn stopped_by(held: &mut Held, ending: Ending) {
             held.faulted = true;
         }
     }
+    crate::vm::straddle::leave();
     held.phase = Phase::Stopped;
 }
 
@@ -930,7 +930,10 @@ impl Shared {
             return;
         }
         match ending {
-            Ending::Reset if held.phase == Phase::Running => {
+            // One side of a machine cannot start again without the other.
+            Ending::Reset
+                if held.phase == Phase::Running && crate::vm::straddle::side().is_none() =>
+            {
                 tracing::info!(machine = %held.machine.id, "the machine restarts itself");
                 if let Err(error) = self.boot(held, None, false) {
                     tracing::error!(

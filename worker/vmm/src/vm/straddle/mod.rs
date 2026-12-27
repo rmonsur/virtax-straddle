@@ -19,13 +19,14 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
+use straddle::ending::Over;
 use straddle::engine::{Engine, Server};
 use straddle::real_memory::RealMemory;
 use straddle::wire::Layout;
 use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
 pub use doors::buses;
-pub use processor::{command_line, plain_features, run, runs, wait_for_start};
+pub use processor::{before_run, command_line, plain_features, run, runs, wait_for_start};
 pub use sides::{share, side};
 
 const MIB: u64 = 1 << 20;
@@ -81,34 +82,7 @@ pub fn attach(guest: &GuestMemoryMmap) -> anyhow::Result<()> {
     SHARED
         .set((engine.clone(), guest.clone()))
         .map_err(|_| anyhow::anyhow!("the vmm has a machine on two servers already"))?;
-    let (faults, cache, told, watched) = (
-        engine.clone(),
-        engine.clone(),
-        engine.clone(),
-        engine.clone(),
-    );
-    spawn("faults", move || faults.serve_faults())?;
-    spawn("cache", move || {
-        cache.keep_under(borrow * PAGES_IN_MIB);
-    })?;
-    spawn("counts", move || tell_counts(&told))?;
-    // A processor stopped at a page that will never come cannot be told so:
-    // without the other server the machine is lost.
-    spawn("watch", move || {
-        let broken = watched.until_broken();
-        match (watched.left(), server) {
-            (false, _) => {
-                tracing::error!("{broken}");
-                std::process::exit(1);
-            }
-            (true, Server::First) => {}
-            (true, Server::Second) => {
-                tell_busiest(&watched);
-                tracing::info!("the machine ended on its first server");
-                std::process::exit(0);
-            }
-        }
-    })?;
+    go_on_sharing(&engine, server, borrow * PAGES_IN_MIB)?;
     tracing::info!(
         ?server,
         lent_mib = lent,
@@ -118,7 +92,43 @@ pub fn attach(guest: &GuestMemoryMmap) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Tells the other server that the machine has ended.
+fn go_on_sharing(engine: &Shared, server: Server, most_borrowed: usize) -> std::io::Result<()> {
+    let started = |name, work: fn(&Shared, Server, usize)| {
+        let engine = engine.clone();
+        spawn(name, move || work(&engine, server, most_borrowed))
+    };
+    // Whatever ends one of these ends the sharing, which `watch` hears of.
+    started("faults", |engine, _, _| engine.serve_faults())?;
+    started("cache", |engine, _, most| drop(engine.keep_under(most)))?;
+    started("counts", |engine, _, _| tell_counts(engine))?;
+    started("watch", |engine, server, _| watch(engine, server))
+}
+
+/// Ends this vmm once its side is no use any more. A processor stopped at a
+/// page that will never come cannot be told so: without the other server the
+/// machine is lost.
+fn watch(engine: &Shared, server: Server) {
+    let code = match (engine.until_over(), server) {
+        (Over::PeerLeft, Server::Second) => {
+            tracing::info!("the machine ended on its first server");
+            0
+        }
+        (Over::PeerLeft, Server::First) if !engine.left_by_us() => {
+            tracing::error!("the machine's processor on the second server has ended");
+            1
+        }
+        (Over::Broken(broken), _) if !engine.left_by_us() => {
+            tracing::error!("{broken}");
+            1
+        }
+        // The vmm tells its worker how the machine ended, and goes with it.
+        (_, Server::First) => return,
+        (_, Server::Second) => 1,
+    };
+    std::process::exit(code)
+}
+
+/// Tells the other server that the machine has ended here, however it did.
 pub fn leave() {
     let Some((engine, _)) = SHARED.get() else {
         return;

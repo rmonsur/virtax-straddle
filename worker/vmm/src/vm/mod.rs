@@ -7,6 +7,10 @@ pub mod memory;
 pub mod pci;
 pub mod processors;
 pub mod serial;
+#[cfg(target_arch = "x86_64")]
+pub mod straddle;
+#[cfg(not(target_arch = "x86_64"))]
+#[path = "straddle_absent.rs"]
 pub mod straddle;
 pub mod vcpu;
 pub mod virtio;

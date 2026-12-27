@@ -479,6 +479,7 @@ mod slowed;
 mod stocking;
 mod stood_in;
 mod stopping;
+mod straddled;
 mod straight;
 mod switch;
 mod taken_up;
@@ -1008,6 +1009,8 @@ impl Memory for FakeMemory {
 
 #[derive(Default)]
 struct Held {
+    /// The sides of machines on two servers it was made.
+    sides: Vec<vmm::ShareRequest>,
     holding: Option<(machine::Machine, i32)>,
     /// The memory the machine's guest keeps however little is asked, as a
     /// guest that holds what it would give up: a resize to less answers with
@@ -1380,6 +1383,14 @@ impl Vmm for FakeVmm {
         Ok(Response::new(vmm::HoldingAnswer {
             holding: Some(holding),
         }))
+    }
+
+    async fn share(
+        &self,
+        request: Request<vmm::ShareRequest>,
+    ) -> Result<Response<vmm::Spare>, Status> {
+        self.0.lock().unwrap().sides.push(request.into_inner());
+        Ok(Response::new(vmm::Spare::default()))
     }
 
     async fn take(

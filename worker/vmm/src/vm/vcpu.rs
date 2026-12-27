@@ -382,6 +382,7 @@ fn run(id: usize, cell: Vcpu, gate: &Gate, buses: &Buses, endings: &UnboundedSen
         }
         let mut vcpu = lock(&cell);
         buses.psci.before_run(id, &vcpu);
+        super::straddle::before_run(&vcpu);
         match vcpu.run() {
             Ok(VcpuExit::IoIn(port, data)) => buses.ports.read(u64::from(port), data),
             Ok(VcpuExit::IoOut(port, data)) => buses.ports.write(u64::from(port), data),

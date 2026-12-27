@@ -62,8 +62,8 @@ const MARKS_PAGES: &str = "/sys/module/kvm_intel/parameters/eptad";
 /// write to them, so that no server could keep a copy only to read.
 fn marks_no_pages(parameter: Option<&str>) -> anyhow::Result<()> {
     anyhow::ensure!(
-        parameter.is_none_or(|value| value.trim() == "N"),
-        "this server's KVM has to be loaded with eptad=0 for a machine on two servers"
+        parameter.is_some_and(|value| value.trim() == "N"),
+        "a machine on two servers needs an Intel processor and its KVM loaded with eptad=0"
     );
     Ok(())
 }
@@ -97,18 +97,19 @@ impl Side {
 
     fn call(&self) -> anyhow::Result<Channel> {
         let until = Instant::now() + CALLING_WITHIN;
-        let stream = loop {
-            match TcpStream::connect_timeout(&self.at, CALLING_WITHIN) {
-                Ok(stream) => break stream,
+        loop {
+            let met = TcpStream::connect_timeout(&self.at, CALLING_WITHIN)
+                .and_then(|stream| Channel::connect(stream, &self.key, &self.machine));
+            match met {
+                Ok(channel) => return Ok(channel),
                 Err(_) if Instant::now() < until => thread::sleep(CALL_AGAIN_AFTER),
                 Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("cannot reach the other server at {}", self.at));
+                    return Err(error).with_context(|| {
+                        format!("the machine's other server is not met at {}", self.at)
+                    });
                 }
             }
-        };
-        Channel::connect(stream, &self.key, &self.machine)
-            .with_context(|| format!("the server at {} is not the machine's other one", self.at))
+        }
     }
 
     fn wait(&self) -> anyhow::Result<Channel> {
@@ -156,7 +157,7 @@ mod tests {
     fn a_server_whose_processor_marks_pages_is_refused() {
         assert!(marks_no_pages(Some("Y\n")).is_err());
         assert!(marks_no_pages(Some("N\n")).is_ok());
-        assert!(marks_no_pages(None).is_ok());
+        assert!(marks_no_pages(None).is_err(), "no Intel processor");
     }
 
     #[test]

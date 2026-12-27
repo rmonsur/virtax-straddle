@@ -7,20 +7,12 @@ use kvm_bindings::{KVM_IRQCHIP_IOAPIC, kvm_irqchip, kvm_msi};
 use kvm_ioctls::VmFd;
 use straddle::aside::Aside;
 use straddle::engine::Server;
+use straddle::guest::{INTERRUPT, IOAPIC_DATA, IOAPIC_INDEX, PORTS, START, interrupt_of};
 
 use super::far::Far;
 use super::{Shared, shared, side};
 use crate::vm::bus::{self, Bus, Device, read_le, write_le};
 
-/// These are also in the guest's kernel: arch/x86/kernel/apic/straddle.c.
-pub const INTERRUPT: u64 = 0x620;
-const START: u64 = 0x624;
-const IOAPIC_INDEX: u64 = 0x628;
-const IOAPIC_DATA: u64 = 0x62c;
-const DOORS: u64 = 0x10;
-
-const PROCESSOR_SHIFT: u64 = 8;
-const VECTOR: u64 = 0xff;
 const NMI_VECTOR: u8 = 2;
 const NMI: u32 = 0b100 << 8;
 const LAPIC: u32 = 0xfee0_0000;
@@ -30,11 +22,14 @@ const IOAPIC_VERSION: u32 = 1;
 const IOAPIC_VERSION_VALUE: u32 = 0x11 | (23 << 16);
 const IOAPIC_FIRST_ENTRY: u32 = 0x10;
 
-/// What the machine's kernel wrote to the interrupt port.
-pub fn interrupt_of(written: u64) -> Aside {
-    Aside::Interrupt {
-        processor: (written >> PROCESSOR_SHIFT) as u32,
-        vector: (written & VECTOR) as u8,
+/// Does what the machine's kernel wrote to the interrupt port, on whichever
+/// server the processor runs.
+pub fn interrupt_any(vm: &VmFd, engine: &Shared, written: u64) -> anyhow::Result<()> {
+    match interrupt_of(written) {
+        Aside::Interrupt { processor, vector } if super::runs(processor as usize) => {
+            interrupt(vm, processor, vector)
+        }
+        elsewhere => Ok(engine.tell(elsewhere)?),
     }
 }
 
@@ -105,12 +100,7 @@ impl Doors {
 
     fn written(&mut self, port: u64, value: u64) -> anyhow::Result<()> {
         match port {
-            INTERRUPT => match interrupt_of(value) {
-                Aside::Interrupt { processor, vector } if super::runs(processor as usize) => {
-                    interrupt(&self.vm, processor, vector)
-                }
-                aside => Ok(self.engine.tell(aside)?),
-            },
+            INTERRUPT => interrupt_any(&self.vm, &self.engine, value),
             START => Ok(self.engine.tell(Aside::Start { at: value as u32 })?),
             IOAPIC_INDEX => {
                 self.ioapic_index = value as u32;
@@ -153,9 +143,9 @@ pub fn buses(vm: &Arc<VmFd>, mut ports: Bus, memory: Bus) -> anyhow::Result<(Bus
                 engine: shared()?,
                 ioapic_index: 0,
             };
-            ports.insert(INTERRUPT, DOORS, bus::shared(doors));
+            ports.insert(INTERRUPT, PORTS, bus::shared(doors));
             Ok((ports, memory))
         }
-        Some(Server::Second) => Ok(Far::buses(shared()?)),
+        Some(Server::Second) => Ok(Far::buses(vm, &shared()?)),
     }
 }

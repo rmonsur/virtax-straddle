@@ -6,7 +6,6 @@ use anyhow::{Context, ensure};
 use virtax_machine::proto as machine;
 
 use super::{vmm, wire};
-use crate::names::NodeName;
 use crate::state::Machine;
 
 const CPUS: u32 = 2;
@@ -22,10 +21,10 @@ const COMMAND_LINE: &str =
 /// its initramfs.
 const NO_DISK: &str = "/dev/null";
 
-/// The other worker of a machine, and what the machine boots.
+/// The workers a machine's label names, and what the machine boots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Straddled {
-    pub with: NodeName,
+    pub with: String,
     pub guest: Guest,
 }
 
