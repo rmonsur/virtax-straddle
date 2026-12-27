@@ -164,10 +164,12 @@ virtax.cluster.Reported.Dropped
 virtax.cluster.Reported.Failed
 virtax.cluster.Reported.Frozen
 virtax.cluster.Reported.GivenBack
+virtax.cluster.Reported.Found
 virtax.cluster.Reported.Gone
 virtax.cluster.Reported.Granted
 virtax.cluster.Reported.Here
 virtax.cluster.Reported.Local
+virtax.cluster.Reported.Lost
 virtax.cluster.Reported.Moved
 virtax.cluster.Reported.Reached
 virtax.cluster.Reported.Resolved

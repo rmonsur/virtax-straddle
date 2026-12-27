@@ -54,6 +54,9 @@ pub struct Volume {
     /// The worker that still has the volume, until it says it let it go.
     #[serde(default)]
     pub held: Option<NodeName>,
+    /// From the twelfth rules, the worker whose local store lost the newest
+    /// writes of the volume, as it said: such a volume is never used again.
+    pub lost: Option<NodeName>,
     /// Where the live layer was left when the volume was last handed to
     /// another worker at a switch.
     #[serde(default)]
@@ -699,6 +702,20 @@ pub enum Change {
         machine: MachineId,
         why: Option<String>,
     },
+    /// From the twelfth rules: `by`'s local store lost the newest writes of
+    /// `volume`, whose live layer is `live`, before the pool had them.
+    Lost {
+        volume: VolumeName,
+        live: LayerName,
+        by: NodeName,
+    },
+    /// From the twelfth rules: `by`'s storage server serves `volume`'s live
+    /// layer `live` again, which it had said lost.
+    Found {
+        volume: VolumeName,
+        live: LayerName,
+        by: NodeName,
+    },
     /// From the eleventh rules: the memory a running machine has after a
     /// resize to `asked` its guest could not give up all of. The record
     /// takes it as the machine's memory while it still has what was asked.
@@ -843,6 +860,7 @@ impl State {
                 live: Some(live.clone()),
                 open: None,
                 held: None,
+                lost: None,
                 left: None,
             },
         );
@@ -874,6 +892,7 @@ impl State {
             live: None,
             open: None,
             held: None,
+            lost: None,
             left: None,
         };
         match self.volumes.contains_key(&as_) {
@@ -1545,8 +1564,13 @@ impl State {
             }
             Change::Dropped { volumes, by } => {
                 for name in volumes {
+                    // As the record from the twelfth rules: a let-go of a
+                    // disk marked lost, from the worker the mark names,
+                    // changes nothing; the disk stays its until found or
+                    // removed.
                     if let Some(volume) = self.volumes.get_mut(name)
                         && volume.held.as_ref() == Some(by)
+                        && volume.lost.as_ref() != Some(by)
                     {
                         volume.held = None;
                     }
@@ -1766,6 +1790,31 @@ impl State {
                 if found.phase == Phase::Stopped {
                     found.wanted = Phase::Stopped;
                     found.on = None;
+                }
+                Ok(())
+            }
+            // As the record takes it from the twelfth rules: only of a volume
+            // `by` holds, open nowhere, not marked, its live layer the one
+            // named; then it is marked lost by `by`, still held by it.
+            Change::Lost { volume, live, by } => {
+                if let Some(found) = self.volumes.get_mut(volume)
+                    && found.held.as_ref() == Some(by)
+                    && found.open.is_none()
+                    && found.lost.is_none()
+                    && found.live.as_ref() == Some(live)
+                {
+                    found.lost = Some(by.clone());
+                }
+                Ok(())
+            }
+            // Only from the worker the mark names, its live layer the one
+            // named: the mark is lifted, and nothing else changes.
+            Change::Found { volume, live, by } => {
+                if let Some(found) = self.volumes.get_mut(volume)
+                    && found.lost.as_ref() == Some(by)
+                    && found.live.as_ref() == Some(live)
+                {
+                    found.lost = None;
                 }
                 Ok(())
             }
@@ -2086,6 +2135,7 @@ mod tests {
                 live: Some(live.clone()),
                 open: None,
                 held: None,
+                lost: None,
                 left: None,
             },
         );
@@ -2154,6 +2204,7 @@ mod tests {
                 live: Some(live.clone()),
                 open: None,
                 held: None,
+                lost: None,
                 left: None,
             },
         );
@@ -2420,6 +2471,7 @@ mod tests {
             live: Some(live.into()),
             open: None,
             held: None,
+            lost: None,
             left: None,
         };
         state
@@ -3008,6 +3060,7 @@ mod tests {
                 live: Some(LayerName::from("v.live")),
                 open: None,
                 held: None,
+                lost: None,
                 left: None,
             },
         );

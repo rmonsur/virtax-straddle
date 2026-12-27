@@ -983,6 +983,16 @@ impl Engine {
         Ok(disk)
     }
 
+    /// The segments of layer `name`'s log, open here, whose cleaning failed
+    /// and that are left for later now, and how often one was said: for a
+    /// test.
+    #[cfg(feature = "testing")]
+    pub fn cleaning_set_aside(&self, name: &LayerName) -> (BTreeSet<u32>, u64) {
+        self.known(name)
+            .map(|layer| layer.cleaning_set_aside())
+            .unwrap_or_default()
+    }
+
     /// The places in the pool of the log of layer `name`, open here, by
     /// ordinal: for a test.
     #[cfg(feature = "testing")]
@@ -1725,6 +1735,26 @@ impl Engine {
                 layer.room_back();
             }
         }
+    }
+
+    /// Holds every checkpoint's own turn while `held`, for a test that runs
+    /// one when it chooses with [`Engine::checkpoint_turn`].
+    #[cfg(feature = "testing")]
+    pub fn hold_checkpoints(&self, held: bool) {
+        self.shared
+            .checkpoints_held
+            .store(held, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Runs one checkpoint's turn of `volume`'s live layer, at what its log
+    /// has pushed, held or not; false when the volume has no live layer here.
+    #[cfg(feature = "testing")]
+    pub fn checkpoint_turn(&self, volume: &VolumeName) -> bool {
+        let Some(live) = self.disk(volume).and_then(|disk| disk.chain().live.clone()) else {
+            return false;
+        };
+        super::layer::checkpoint_turn_at_pushed(&self.shared, &live);
+        true
     }
 
     /// Holds every live layer's cleaning, or lets it go on, for a test that
@@ -3347,6 +3377,7 @@ impl Engine {
         volume: &VolumeName,
         dropping: DropFor,
     ) -> Result<(), EngineError> {
+        let started = Instant::now();
         // Not open here: a slot left by a warm or a take-over that did not
         // open goes with the drop (a warm below makes its own again).
         if self.disk(volume).is_none() {
@@ -3492,7 +3523,7 @@ impl Engine {
             self.give_up_unused(&layers)?;
             self.whole_again_before_letting_go(volume, &layers);
         }
-        tracing::info!(%volume, "a volume is dropped from this worker");
+        tracing::info!(%volume, took_ms = started.elapsed().as_millis(), "a volume is dropped from this worker");
         self.tell_dropped(volume)?;
         // Its layers are no longer used here: their directories may go.
         self.shared.may_drop();

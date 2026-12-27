@@ -716,7 +716,7 @@ fn conflict<M: SerializeMap>(failure: &Conflict, out: &mut Object<M>) -> Result<
             out.field("disk", disk)?;
             out.field("point", point)
         }
-        Conflict::DiskNotLetGo { disk, worker } => {
+        Conflict::DiskNotLetGo { disk, worker } | Conflict::DiskLost { disk, worker } => {
             out.field("disk", disk)?;
             out.field("worker", worker)
         }

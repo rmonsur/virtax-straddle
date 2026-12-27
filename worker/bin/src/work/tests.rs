@@ -9018,6 +9018,7 @@ fn a_point_ready_before_it_is_taken_holds_up_no_freeze_and_no_move() {
             live: None,
             open: None,
             held: None,
+            lost: None,
             left: None,
         },
     );

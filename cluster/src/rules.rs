@@ -139,6 +139,22 @@ pub fn eleventh_number(rules: u32) -> bool {
     rules >= ELEVENTH
 }
 
+/// The number of the twelfth rules: a worker's word that its local store
+/// lost a disk's newest writes is taken, marks the disk lost and lets it go,
+/// and a lost disk is never a block, a copy's source or part of a capture.
+/// The raise to them repairs nothing.
+pub const TWELFTH: u32 = 12;
+
+/// Whether `state` applies changes by the twelfth rules or newer.
+pub fn twelfth(state: &crate::state::State) -> bool {
+    twelfth_number(crate::rules_of(state))
+}
+
+/// [`twelfth`] for a number of rules that no state holds yet.
+pub fn twelfth_number(rules: u32) -> bool {
+    rules >= TWELFTH
+}
+
 /// Whether a node whose build said `applies` can apply `rules`: one that
 /// said nothing cannot.
 pub fn can(applies: Option<Applies>, rules: u32) -> bool {

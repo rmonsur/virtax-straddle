@@ -56,6 +56,7 @@ __all__ = [
     "DiskHeld",
     "DiskInDoubt",
     "DiskInUse",
+    "DiskLost",
     "DiskNotLetGo",
     "DiskNotWhole",
     "ExecNameTaken",
@@ -335,6 +336,15 @@ class DiskInUse(ConflictFailure):
     names: ClassVar[tuple[str, ...]] = ("virtax.machine.DiskInUse",)
     disk: DiskId
     machine: MachineId
+
+
+@dataclass(frozen=True, slots=True)
+class DiskLost(ConflictFailure):
+    """The disk's newest writes were on a worker whose local store lost them."""
+
+    names: ClassVar[tuple[str, ...]] = ("virtax.machine.DiskLost",)
+    disk: DiskId
+    worker: NodeName
 
 
 @dataclass(frozen=True, slots=True)

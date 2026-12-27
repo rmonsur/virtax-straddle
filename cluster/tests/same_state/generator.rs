@@ -4039,6 +4039,79 @@ impl Log {
                 })),
             }),
         }));
+        // From the twelfth rules a disk plugged in and taken out alone, whose
+        // newest writes its worker's local store lost: the worker says so and
+        // the record marks it, still the worker's. The first spare is found
+        // again, let go and plugged in once more; the second is removed while
+        // marked.
+        if virtax_cluster::rules::twelfth_number(self.rules) {
+            for found in [true, false] {
+                let spare = format!("d{}", self.disks);
+                self.disks += 1;
+                let live = format!("{spare}-live");
+                self.push(C::CreateDisk(proto::CreateDisk {
+                    id: spare.clone(),
+                    made: None,
+                    size: 1 << 30,
+                    described: None,
+                    live: live.clone(),
+                    base: format!("{spare}-base"),
+                }));
+                self.report(Reported::Ready(proto::ReadyDisk {
+                    disk: spare.clone(),
+                    size: 0,
+                    says: None,
+                    ..Default::default()
+                }));
+                let plugged = |spare: &str| {
+                    C::PlugDevice(proto::PlugDevice {
+                        machine: m(),
+                        device: Some(proto::NewDevice {
+                            kind: Some(proto::new_device::Kind::Block(model::BlockDevice {
+                                name: String::from("spare"),
+                                disk: String::from(spare),
+                                mount_at: None,
+                            })),
+                        }),
+                    })
+                };
+                let unplugged = || {
+                    C::UnplugDevice(proto::UnplugDevice {
+                        machine: m(),
+                        name: String::from("spare"),
+                    })
+                };
+                self.push(plugged(&spare));
+                self.push(unplugged());
+                self.stamped(
+                    on,
+                    Reported::Lost(proto::reported::Lost {
+                        volume: spare.clone(),
+                        live: live.clone(),
+                    }),
+                    None,
+                );
+                self.push(plugged(&spare));
+                if found {
+                    self.stamped(
+                        on,
+                        Reported::Found(proto::reported::Found {
+                            volume: spare.clone(),
+                            live,
+                        }),
+                        None,
+                    );
+                    self.report(Reported::Dropped(proto::reported::Dropped {
+                        node: String::from(on),
+                        volumes: vec![spare.clone()],
+                    }));
+                    self.push(plugged(&spare));
+                    self.push(unplugged());
+                } else {
+                    self.push(C::RemoveDisk(proto::RemoveDisk { disk: spare }));
+                }
+            }
+        }
         // From the eleventh rules a block is not taken from a paused
         // machine: the unplug while it is paused is refused.
         if virtax_cluster::rules::eleventh_number(self.rules) {

@@ -485,6 +485,7 @@ async fn a_layer_said_to_hold_nothing_before_the_raise_is_relayed_after_it() {
                     live: Some(LayerName::from("dsk_a-live")),
                     open: None,
                     held: None,
+                    lost: None,
                     left: None,
                 },
             );

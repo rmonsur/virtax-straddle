@@ -119,6 +119,9 @@ impl Service for Api {
     async fn grow(&self, request: Request<GrowRequest>) -> Result<Response<Disk>, Status> {
         let request = request.into_inner();
         crate::given::Given::given(&request)?;
+        if let Some(refusal) = virtax_cluster::apply::lost::lost(&self.state(), &request.disk) {
+            return Err(crate::failure::refused(&refusal));
+        }
         let disk: Disk = self
             .propose(Change::GrowDisk(GrowDisk {
                 disk: request.disk,
@@ -252,6 +255,9 @@ mod listed_tests;
 /// state, which may be behind, is not asked; before them it is the only one
 /// that refuses.
 pub(crate) async fn copied(agrees: &impl Agrees, request: CopyRequest) -> Result<Disk, Status> {
+    if let Some(refusal) = virtax_cluster::apply::lost::lost(&agrees.state(), &request.disk) {
+        return Err(crate::failure::refused(&refusal));
+    }
     agrees
         .propose(Change::CopyDisk(CopyDisk {
             id: new_id(Kind::Disk)?,

@@ -35,7 +35,9 @@ pub struct Hotplug {
     pending: Mutex<Pending>,
     ejecting: Condvar,
     root: Arc<Mutex<Root>>,
-    vm: Arc<VmFd>,
+    /// The machine whose lines it raises: none for a test of what is said
+    /// on its registers alone.
+    vm: Option<Arc<VmFd>>,
     line: u32,
     /// The line a change of the slots is raised on: `line`, unless the
     /// architecture tells its slots elsewhere (arm64: the guest module's).
@@ -67,9 +69,25 @@ impl Hotplug {
             pending: Mutex::new(Pending::default()),
             ejecting: Condvar::new(),
             root,
-            vm,
+            vm: Some(vm),
             line,
             slots_line: line,
+            takes_away: true,
+            late: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// A hotplug of `root` with no machine to raise its lines on, for a
+    /// test of what is said on its registers: it raises nothing.
+    #[cfg(test)]
+    pub fn without_a_machine(root: Arc<Mutex<Root>>) -> Self {
+        Self {
+            pending: Mutex::new(Pending::default()),
+            ejecting: Condvar::new(),
+            root,
+            vm: None,
+            line: 0,
+            slots_line: 0,
             takes_away: true,
             late: std::sync::OnceLock::new(),
         }
@@ -96,8 +114,10 @@ impl Hotplug {
             Event::Slots => self.slots_line,
             Event::Generation | Event::Processors | Event::Power => self.line,
         };
-        self.vm.set_irq_line(line, true)?;
-        self.vm.set_irq_line(line, false)?;
+        if let Some(vm) = &self.vm {
+            vm.set_irq_line(line, true)?;
+            vm.set_irq_line(line, false)?;
+        }
         Ok(())
     }
 

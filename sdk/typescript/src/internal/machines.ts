@@ -33,7 +33,7 @@ import type {
 import { VirtaxError } from "../errors.js";
 import { bytes, concat, described, describing, enumValue, matching, needsOut, present, ref, time, word } from "./convert.js";
 import { inward, outward } from "./ids.js";
-import { untilCut, type Wire } from "./wire.js";
+import { beside, readAgain, untilCut, type Wire } from "./wire.js";
 import { Files } from "./fs.js";
 import { pieces } from "./pieces.js";
 import { pointOut, Points$ } from "./points.js";
@@ -438,25 +438,40 @@ export class Machines$ implements Machines {
     for (;;) {
       const after = followed.after();
       const request: W = { machine: inward("machine", id), follow: true, ...(after !== undefined ? { after } : {}) };
-      const events = await this.wire.follow("Cluster", "Events", request, options);
-      if (given === undefined) {
-        given = await this.get(id);
-        yield given;
-      } else {
-        const now = await this.#present(id);
-        if (now === undefined) return;
-        if (JSON.stringify(now) !== JSON.stringify(given)) {
+      // Its own end as well as the caller's, so that a watch that ends between events ends the stream under it.
+      const stop = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
+      try {
+        const events = await this.wire.follow("Cluster", "Events", request, { ...options, signal });
+        if (given === undefined) {
+          given = await this.get(id);
+          yield given;
+        } else {
+          const now = await this.#present(id);
+          if (now === undefined) return;
+          if (JSON.stringify(now) !== JSON.stringify(given)) {
+            given = now;
+            yield now;
+          }
+        }
+        // Beside the events the machine is read every few seconds: a read after an event may be answered by a control
+        // node that has not applied it yet, and no event may come after it.
+        for await (const event of beside(untilCut(events, options.signal), guardEvery, stop)) {
+          let now: Machine | undefined;
+          if (event === readAgain) {
+            now = await this.#present(id);
+            if (now === undefined) return;
+          } else {
+            if (!followed.fresh(event)) continue;
+            if (event["what"] === "machine_removed" || (event["what"] === "changed" && event["changed"]?.["gone"])) return;
+            now = await this.get(id);
+          }
+          if (JSON.stringify(now) === JSON.stringify(given)) continue;
           given = now;
           yield now;
         }
-      }
-      for await (const event of untilCut(events, options.signal)) {
-        if (!followed.fresh(event)) continue;
-        if (event["what"] === "machine_removed" || (event["what"] === "changed" && event["changed"]?.["gone"])) return;
-        const now = await this.get(id);
-        if (JSON.stringify(now) === JSON.stringify(given)) continue;
-        given = now;
-        yield now;
+      } finally {
+        stop.abort();
       }
       // The events ended or were cut (their control node stopped) under the watch: given up by the caller, it ends;
       // else it follows them again from where they stopped, a moment later, so that a stream that keeps ending does

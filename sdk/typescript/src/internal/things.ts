@@ -117,6 +117,7 @@ export function diskOut(wire: W): Disk {
     frozen: Boolean(wire["frozen"]),
     ...(present(wire, "waiting") && wire["waiting"] !== "" ? { waiting: wire["waiting"] } : {}),
     ...(present(wire, "doubtful") && wire["doubtful"] !== "" ? { doubtful: wire["doubtful"] } : {}),
+    ...(present(wire, "lost") && wire["lost"] !== "" ? { lost: wire["lost"] } : {}),
     ...(present(wire, "architecture") && architectureOut(wire["architecture"]) ? { architecture: architectureOut(wire["architecture"]) as Architecture } : {}),
     ...pinnedOut(wire),
   };

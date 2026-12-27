@@ -579,6 +579,12 @@ where
         loop {
             match requests.message().await {
                 Ok(Some(request)) => match sent(request) {
+                    // The caller's side was cut short: the service is reset,
+                    // never told an end (a unix socket is closed: it has no
+                    // reset).
+                    Some(chunk) if chunk.cut => {
+                        return Sent::Cut(Status::cancelled("what the caller sends was cut short"));
+                    }
                     // The last bytes the caller sends may come with its end:
                     // they are written before the service is told the end.
                     Some(chunk) if chunk.ended => {
@@ -617,6 +623,7 @@ where
                         let ended = Chunk {
                             bytes: Vec::new(),
                             ended: true,
+                            cut: false,
                         };
                         if send.send(Ok(ended)).await.is_err() {
                             writer.abort();
@@ -631,6 +638,7 @@ where
                         let chunk = Chunk {
                             bytes: buffer[..read].to_vec(),
                             ended: false,
+                            cut: false,
                         };
                         if send.send(Ok(chunk)).await.is_err() {
                             writer.abort();
@@ -723,6 +731,7 @@ where
                     let chunk = Chunk {
                         bytes: buffer[..read].to_vec(),
                         ended: false,
+                        cut: false,
                     };
                     if send.send(Ok(chunk)).await.is_err() {
                         break;

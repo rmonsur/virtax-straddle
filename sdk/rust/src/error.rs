@@ -998,6 +998,14 @@ pub enum Conflict {
         /// The worker that still has it open.
         worker: NodeName,
     },
+    /// The disk's newest writes were on a worker whose local store lost them: it can be removed, and is never a
+    /// block, a copy's source or part of a capture again. From rules 12.
+    DiskLost {
+        /// The disk.
+        disk: DiskId,
+        /// The worker whose local store lost them.
+        worker: NodeName,
+    },
     /// What the disk holds cannot be vouched for: a layer it shares names a place in the pool that another layer
     /// holds. It is not copied, and no machine is started from it. From rules 5.
     DiskInDoubt {
@@ -1270,6 +1278,9 @@ impl Conflict {
             }
             Self::DiskHeld { .. } => "a point still has the disk",
             Self::DiskNotLetGo { .. } => "a worker has not let the disk go yet",
+            Self::DiskLost { .. } => {
+                "the disk's newest writes were on a worker whose local store lost them"
+            }
             Self::DiskInDoubt { .. } => {
                 "what the disk holds cannot be vouched for: a layer it shares names a place in the pool that another layer holds"
             }
@@ -1354,6 +1365,9 @@ impl fmt::Display for Conflict {
                 .field("disk", disk)
                 .field("point", point),
             Self::DiskNotLetGo { disk, worker } => Said::new(self.reason())
+                .field("disk", disk)
+                .field("worker", worker),
+            Self::DiskLost { disk, worker } => Said::new(self.reason())
                 .field("disk", disk)
                 .field("worker", worker),
             Self::DiskInDoubt { disk } => Said::new(self.reason()).field("disk", disk),
@@ -2202,6 +2216,13 @@ fn known(name: &str, bytes: &[u8], sentence: &str) -> Option<Error> {
         "virtax.machine.DiskNotLetGo" => {
             let it: model::DiskNotLetGo = decoded(bytes)?;
             Error::Conflict(Conflict::DiskNotLetGo {
+                disk: it.disk.into(),
+                worker: it.worker.into(),
+            })
+        }
+        "virtax.machine.DiskLost" => {
+            let it: model::DiskLost = decoded(bytes)?;
+            Error::Conflict(Conflict::DiskLost {
                 disk: it.disk.into(),
                 worker: it.worker.into(),
             })

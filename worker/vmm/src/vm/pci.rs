@@ -279,28 +279,39 @@ impl Root {
     /// Whether the device in `slot` is one the machine never lets go of: its
     /// boot block, vsock, assets, memory or balloon. Only its other blocks
     /// and its nets come and go.
-    fn kept(&self, slot: usize) -> bool {
+    /// The device in `slot`, by its label, when it is one the machine never
+    /// lets go of. A block met before the root was told the machine's boot
+    /// block is said so, never taken silently for a block that comes and goes.
+    fn kept(&self, slot: usize) -> Option<&super::virtio::Label> {
         let Some(Some(function)) = self.functions.get(slot) else {
-            return false;
+            return None;
         };
         let label = function.label();
-        match label.kind {
-            saved::Kind::Block => self.boot.as_deref() == Some(label.name.as_str()),
+        let kept = match label.kind {
+            saved::Kind::Block => match self.boot.as_deref() {
+                Some(boot) => boot == label.name,
+                None => {
+                    tracing::warn!(slot, device = %label.shown(), "the PCI root was never told the machine's boot block: the block is taken for one that comes and goes");
+                    false
+                }
+            },
             saved::Kind::Net => false,
             saved::Kind::Vsock
             | saved::Kind::Assets
             | saved::Kind::Memory
             | saved::Kind::Balloon => true,
-        }
+        };
+        kept.then_some(label)
     }
 
     /// The machine ejected the device in `slot`: it is taken away, unless it
     /// was taken away already, when only the slot is free again, or it is
     /// one the machine never lets go of, when it stays.
     pub fn ejected(&mut self, slot: usize) -> Option<Box<dyn Function>> {
-        if self.kept(slot) {
+        if let Some(label) = self.kept(slot) {
             tracing::warn!(
                 slot,
+                device = %label.shown(),
                 "the machine ejected a device it is never without: it stays"
             );
             return None;
@@ -450,6 +461,19 @@ impl Root {
     /// never started by its driver for want of it.
     pub fn waiting_at(&self, slot: usize) -> bool {
         matches!(self.functions.get(slot), Some(Some(function)) if function.lost() || function.unjoined())
+    }
+
+    /// Starts the function in `slot` if its driver's start found what serves
+    /// it out of reach, leaving one its driver started since as it is; answers
+    /// whether it waits still.
+    pub fn repair_unjoined(&mut self, slot: usize) -> bool {
+        match self.functions.get_mut(slot) {
+            Some(Some(function)) if function.unjoined() => {
+                function.repair();
+                function.unjoined()
+            }
+            _ => false,
+        }
     }
 
     /// Sets the function in `slot` going again after its link broke, and

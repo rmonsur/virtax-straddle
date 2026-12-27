@@ -619,6 +619,18 @@ message Reported {
     uint64 asked = 2;
     uint64 memory = 3;
   }
+  // From rules 12: the worker's local store lost the newest writes of
+  // `volume`, whose live layer it names, before the pool had them.
+  message Lost {
+    string volume = 1;
+    string live = 2;
+  }
+  // From rules 12: the worker's storage server serves `volume` at `live`
+  // again: the mark its word Lost set is lifted.
+  message Found {
+    string volume = 1;
+    string live = 2;
+  }
   oneof reported {
     Transition transition = 1;
     Granted granted = 2;
@@ -650,6 +662,8 @@ message Reported {
     string holds_nothing = 25;
     // From rules 11: the record takes it as the machine's memory.
     Reached reached = 26;
+    Lost lost = 27;
+    Found found = 28;
   }
   string by = 100;
   uint64 incarnation = 101;

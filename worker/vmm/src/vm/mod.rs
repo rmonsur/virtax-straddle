@@ -242,20 +242,50 @@ impl Joins {
 /// link that saw it break, its hang-up watch or its listener for the storage
 /// server's requests, which has nothing else to do: the other finds a mend
 /// under way and ends.
+/// What a device's mend is asked for, the strongest first.
+const MEND_BROKEN: u8 = 2;
+const MEND_UNJOINED: u8 = 1;
+
+/// The mends of a device, `(broken, unjoined)`: a link that broke while it
+/// ran, and a block whose driver's start found its backend out of reach.
+/// One mend of the device runs at a time; one asked while it runs is run
+/// after it, a broken link's before an unjoined start's, so that none is
+/// lost and no two join the backend at once.
 fn mending(
     root: std::sync::Weak<Mutex<pci::Root>>,
     joins: Arc<Joins>,
     label: Label,
     rejoin: Option<virtio::Rejoin>,
-) -> impl Fn() + Send + Sync + 'static {
-    let mending = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    move || {
-        if mending.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return;
+) -> (
+    impl Fn() + Send + Sync + 'static,
+    impl Fn() + Send + Sync + 'static,
+) {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    let busy = Arc::new(AtomicBool::new(false));
+    let wanted = Arc::new(AtomicU8::new(0));
+    let run = Arc::new(move |kind: u8| {
+        wanted.fetch_max(kind, Ordering::AcqRel);
+        while !busy.swap(true, Ordering::AcqRel) {
+            loop {
+                match wanted.swap(0, Ordering::AcqRel) {
+                    0 => break,
+                    asked => mend(
+                        &root,
+                        &joins,
+                        &label,
+                        rejoin.as_ref(),
+                        asked == MEND_UNJOINED,
+                    ),
+                }
+            }
+            busy.store(false, Ordering::Release);
+            if wanted.load(Ordering::Acquire) == 0 {
+                return;
+            }
         }
-        mend(&root, &joins, &label, rejoin.as_ref());
-        mending.store(false, std::sync::atomic::Ordering::Release);
-    }
+    });
+    let unjoined = Arc::clone(&run);
+    (move || run(MEND_BROKEN), move || unjoined(MEND_UNJOINED))
 }
 
 /// Joins the device `label` again after its link broke, until it goes on, is
@@ -270,6 +300,7 @@ fn mend(
     joins: &Joins,
     label: &Label,
     rejoin: Option<&virtio::Rejoin>,
+    only_unjoined: bool,
 ) {
     let began = std::time::Instant::now();
     let mut wait = MEND_FIRST;
@@ -299,6 +330,7 @@ fn mend(
             return;
         };
         let lost = match joined {
+            Ok(()) if only_unjoined => root.repair_unjoined(slot),
             Ok(()) => root.repair(slot),
             Err(virtio::Unjoined::Gone) => return,
             Err(virtio::Unjoined::Held) => {
@@ -352,15 +384,15 @@ impl Maker {
             }
         };
         let rejoin = device.rejoiner();
-        device.watch(Changes::with_broken(
-            on(pci::Root::config_changed),
-            mending(
-                Arc::downgrade(&self.root),
-                self.joins.clone(),
-                label.clone(),
-                rejoin,
-            ),
-        ));
+        let (broken, unjoined) = mending(
+            Arc::downgrade(&self.root),
+            self.joins.clone(),
+            label.clone(),
+            rejoin,
+        );
+        device.watch(
+            Changes::with_broken(on(pci::Root::config_changed), broken).with_unjoined(unjoined),
+        );
         let bar = arch::bars() + (u64::try_from(slot)? - 1) * BAR;
         let transport = Transport::new(
             label,

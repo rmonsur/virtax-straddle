@@ -232,20 +232,18 @@ mod tests {
     use crate::vm::pci::Root;
     use crate::vm::vcpu::Wanted;
 
+    /// Three processors given, with no machine under them: what they are
+    /// told and what they say is the registers' alone.
     fn presence() -> Arc<Presence> {
-        let vm = crate::vm::arch::machine_for_tests();
-        let hotplug = Arc::new(Hotplug::new(
-            Arc::new(Mutex::new(Root::new())),
-            Arc::new(vm),
-            crate::vm::arch::EVENT_INTERRUPT,
-        ));
+        let hotplug = Arc::new(Hotplug::without_a_machine(Arc::new(
+            Mutex::new(Root::new()),
+        )));
         let gate = Arc::new(Gate::new(Wanted::Run, vec![true, true, true]));
         let (told, _) = tokio::sync::watch::channel(0);
         Arc::new(Presence::new(gate, hotplug, told))
     }
 
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn a_processor_the_machine_stopped_by_itself_is_taken_at_once() {
         let presence = presence();
         let off = Arc::new(AtomicBool::new(false));
@@ -267,7 +265,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn a_processor_the_machine_runs_is_waited_on_and_kept_when_not_given_up() {
         let presence = presence();
         presence.stopped_by(Box::new(|_| false));
@@ -278,7 +275,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn with_no_one_to_say_a_processor_is_stopped_it_is_waited_on_as_before() {
         let presence = presence();
         let removed = presence.remove(1, Duration::from_millis(100)).unwrap();
@@ -289,7 +285,6 @@ mod tests {
     /// The machine gives up only a processor the host asked back, and never
     /// the first: an EJECT of any other changes nothing.
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn the_machine_gives_up_only_a_processor_the_host_asked_back() {
         let presence = presence();
         let mut registers = Registers(presence.clone());
@@ -315,7 +310,6 @@ mod tests {
     /// What the machine clears is only what it is told: a processor the host
     /// is taking away stays so until it is given up or kept.
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn the_machine_clearing_removing_leaves_the_processor_being_taken_away() {
         let presence = presence();
         presence.stopped_by(Box::new(|_| false));
@@ -343,7 +337,6 @@ mod tests {
     /// A processor the machine turns off is taken, whether it is turned off
     /// before its removal is asked for or while the removal waits for it.
     #[test]
-    #[ignore = "needs /dev/kvm"]
     fn a_processor_the_machine_turns_off_is_taken_before_or_while_it_is_removed() {
         for turned_off_first in [true, false] {
             let presence = presence();

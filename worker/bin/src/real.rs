@@ -3227,6 +3227,7 @@ fn volume_of(volume: &cluster::Volume) -> Volume {
         live,
         open: volume.open.as_deref().map(NodeName::from),
         held: volume.held.as_deref().map(NodeName::from),
+        lost: volume.lost.as_deref().map(NodeName::from),
         left: volume.left.as_ref().map(|left| crate::state::LiveLeft {
             layer: LayerName::from(left.layer.as_str()),
             end: left.end,
@@ -4254,6 +4255,7 @@ mod tests {
                 })),
             }]),
             vec![cluster::Volume {
+                lost: None,
                 captures: Vec::new(),
                 name: "dsk_a".into(),
                 size: 64 << 20,
@@ -4511,6 +4513,7 @@ mod tests {
 
     fn image_volume(name: &str, layer: &str) -> cluster::Volume {
         cluster::Volume {
+            lost: None,
             captures: Vec::new(),
             name: name.into(),
             size: 0,
@@ -5027,6 +5030,7 @@ mod tests {
 
     fn only_live(name: &str) -> cluster::Volume {
         cluster::Volume {
+            lost: None,
             captures: Vec::new(),
             name: name.into(),
             size: 0,

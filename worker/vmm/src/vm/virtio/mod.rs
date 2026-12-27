@@ -113,6 +113,7 @@ pub struct Activation {
 pub struct Changes {
     raise: Arc<dyn Fn() + Send + Sync>,
     broken: Arc<dyn Fn() + Send + Sync>,
+    unjoined: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Changes {
@@ -120,6 +121,7 @@ impl Changes {
         Self {
             raise: Arc::new(raise),
             broken: Arc::new(|| {}),
+            unjoined: Arc::new(|| {}),
         }
     }
 
@@ -130,7 +132,17 @@ impl Changes {
         Self {
             raise: Arc::new(raise),
             broken: Arc::new(broken),
+            unjoined: Arc::new(|| {}),
         }
+    }
+
+    /// Has `unjoined` told that a device whose driver's start found its
+    /// backend out of reach waits to be started once it is back: unlike a
+    /// broken link, nothing it serves is restarted for it.
+    #[must_use]
+    pub fn with_unjoined(mut self, unjoined: impl Fn() + Send + Sync + 'static) -> Self {
+        self.unjoined = Arc::new(unjoined);
+        self
     }
 
     pub fn raise(&self) {
@@ -139,6 +151,10 @@ impl Changes {
 
     pub fn broken(&self) {
         (self.broken)();
+    }
+
+    pub fn unjoined(&self) {
+        (self.unjoined)();
     }
 }
 
@@ -872,6 +888,10 @@ impl Transport {
             Err(Unstarted::Backend(error)) => {
                 tracing::debug!(error = format!("{error:#}"), device = %self.label.name, "a block its driver could not start waits still for its storage server");
                 self.status |= NEEDS_RESET;
+                // Whoever tried it (a mend, or a resume's repair while no mend
+                // could run, the machine held), a mend is asked again: nothing
+                // else starts it once its server is back.
+                self.backend.mend_later();
             }
         }
     }
@@ -1035,11 +1055,11 @@ impl Transport {
             );
         }
         self.place_notifications();
-        if self.label.kind == saved::Kind::Block
+        let left_by_its_link = self.label.kind == saved::Kind::Block
             && !self.started_again
             && self.status & DRIVER_OK != 0
-            && self.status & NEEDS_RESET != 0
-        {
+            && self.status & NEEDS_RESET != 0;
+        if left_by_its_link {
             tracing::info!(device = %name, "a block left needing a reset when its link went down goes on where its requests stood");
             self.status &= !NEEDS_RESET;
         }
@@ -1057,6 +1077,16 @@ impl Transport {
                     self.unusable = true;
                     self.status |= NEEDS_RESET;
                     self.generation = self.generation.wrapping_add(1);
+                }
+                // A block its link left needing a reset, whose storage server
+                // is still out of reach: the machine comes back without it,
+                // and it is started once the server is back, as one whose
+                // driver's start found it so.
+                Err(Unstarted::Backend(error)) if left_by_its_link => {
+                    tracing::warn!(error = format!("{error:#}"), device = %name, "a block its link left needing a reset cannot be joined yet: the machine comes back, and the block is started once its storage server is back");
+                    self.status |= NEEDS_RESET;
+                    self.unjoined = true;
+                    self.backend.mend_later();
                 }
                 Err(Unstarted::Backend(error)) => {
                     return Err(error.context(format!("{name} cannot go on")));

@@ -688,11 +688,35 @@ impl Staged {
         Self::up_lingering(place, silences, Duration::ZERO).await
     }
 
+    /// As [`Self::up`], its control node of a build that applies `applies`:
+    /// the cluster founded at the newest of them.
+    async fn up_applying(place: u8, applies: cluster::Applies) -> Self {
+        Self::up_from(
+            place,
+            crate::work::Silences {
+                any: Duration::from_secs(30),
+                saving: Duration::from_secs(120),
+            },
+            Duration::ZERO,
+            Some(applies),
+        )
+        .await
+    }
+
     /// A machine's task lingers `after_waking` after it woke the work.
     async fn up_lingering(
         place: u8,
         silences: crate::work::Silences,
         after_waking: Duration,
+    ) -> Self {
+        Self::up_from(place, silences, after_waking, None).await
+    }
+
+    async fn up_from(
+        place: u8,
+        silences: crate::work::Silences,
+        after_waking: Duration,
+        applies: Option<cluster::Applies>,
     ) -> Self {
         let logs = tracing::dispatcher::set_default(logs());
         let directory = tempfile::tempdir().unwrap();
@@ -706,13 +730,13 @@ impl Staged {
         ))
         .unwrap();
         let stop = CancellationToken::new();
+        let keep = directory.path().join("ctl-0");
+        let node = Node::Control(common.controls[0].clone());
         let control = Arc::new(
-            Nodes::start(
-                Node::Control(common.controls[0].clone()),
-                common.clone(),
-                &directory.path().join("ctl-0"),
-            )
-            .await
+            match applies {
+                Some(applies) => Nodes::start_applying(node, common.clone(), &keep, applies).await,
+                None => Nodes::start(node, common.clone(), &keep).await,
+            }
             .unwrap(),
         );
         serve_cluster(&control, control_at, true, &stop);

@@ -884,7 +884,7 @@ impl Backend for VhostUserBlock {
         if let Some(changes) = self.changes.clone() {
             let spawned = std::thread::Builder::new()
                 .name("virtax-mend".to_owned())
-                .spawn(move || changes.broken());
+                .spawn(move || changes.unjoined());
             if let Err(error) = spawned {
                 tracing::warn!(%error, "cannot start joining a block's storage server again");
             }

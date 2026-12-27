@@ -2319,9 +2319,9 @@ fn a_read_answered_in_ranges_and_an_empty_last_is_read_whole() {
 }
 
 /// A writing read back to go on after a cut is judged on the bytes that came:
-/// a description that says more than came is not taken as the start of
-/// these bytes, nor read past, and the try is asked again: once, the next
-/// try writes it whole.
+/// a description that says more than came fails its read as DATA_LOSS, is
+/// not taken as the start of these bytes, nor read past, and the try is
+/// asked again: once, the next try writes it whole.
 #[test]
 fn a_writing_read_back_after_a_cut_is_judged_on_the_bytes_that_came() {
     let data = pattern(1, MESSAGE + 4096);
@@ -2343,10 +2343,42 @@ fn a_writing_read_back_after_a_cut_is_judged_on_the_bytes_that_came() {
                 assert_eq!(Tag::of(&tag).map(|tag| tag.size), Some(data.len() as u64));
             }
             false => assert!(
-                matches!(&written, Err(Failure::Gone(why)) if why.contains("says more bytes than came")),
+                matches!(&written, Err(Failure::Gone(why)) if why.starts_with("DataLoss")),
                 "{written:?}"
             ),
         }
+        rig.clean();
+    }
+}
+
+/// A read gives every byte it asked that the object holds by its
+/// description, or fails as DATA_LOSS: a read ended short of them never
+/// gives fewer, whose rest would be taken as zeros; asked again, a whole
+/// answer is taken. Past the object's end, what it holds is all.
+#[test]
+fn a_read_gives_every_byte_asked_that_the_object_holds() {
+    let content = pattern(1, 12288);
+    for (from, len) in [(4096, 4096), (8192, 8192)] {
+        let rig = rig_with(|switches| switches.misreads = Some((u32::MAX, Misread::Short(16))));
+        let zonal = client(&rig);
+        rig.put("p/a", &content, false);
+        let by = Instant::now() + Duration::from_secs(1);
+        let read = wait(|done| zonal.read("p/a", from, vec![0; len], by, done));
+        assert!(
+            matches!(&read, Err(Failure::Gone(why)) if why.starts_with("DataLoss")),
+            "{from}: {:?}",
+            read.map(|(_, found)| found)
+        );
+        rig.stand_in
+            .switch(|switches| switches.misreads = Some((1, Misread::Short(16))));
+        let (read, found) = wait(|done| zonal.read("p/a", from, vec![0; len], soon(), done))
+            .unwrap_or_else(|failed| panic!("{from}, short once: {failed}"));
+        let came = (content.len() - from as usize).min(len);
+        assert_eq!(found, Read::Bytes(came), "{from}");
+        assert!(
+            read[..came] == content[from as usize..from as usize + came],
+            "{from}"
+        );
         rig.clean();
     }
 }

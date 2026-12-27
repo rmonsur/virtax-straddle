@@ -297,6 +297,7 @@ pub(crate) async fn started(agrees: &impl Agrees, machine: String) -> Result<Wan
     if let Some(refusal) = virtax_cluster::apply::start_secrets_refused(&agrees.state(), &machine) {
         return Err(failure::of_refusal(refusal));
     }
+    machine_not_lost(&agrees.state(), &machine)?;
     agrees
         .propose(Change::StartMachine(StartMachine {
             machine,
@@ -418,6 +419,7 @@ pub(crate) async fn captured(
     agrees: &impl Agrees,
     request: CaptureRequest,
 ) -> Result<Point, Status> {
+    machine_not_lost(&agrees.state(), &request.machine)?;
     loop {
         let state = agrees.state();
         let disks = state
@@ -650,6 +652,7 @@ impl Service for Api {
     async fn wake(&self, request: Request<WakeRequest>) -> Result<Response<Wanted>, Status> {
         crate::given::Given::given(request.get_ref())?;
         let machine = request.into_inner().machine;
+        machine_not_lost(&self.state(), &machine)?;
         self.propose(Change::WakeMachine(WakeMachine {
             machine,
             on: String::new(),
@@ -986,9 +989,23 @@ fn not_held_for_another(
     start: Option<&virtax_machine::proto::Start>,
     kinds: &[device::Kind],
 ) -> Result<(), Status> {
-    match disks_given(start, kinds)
+    if let Some(refusal) = disks_given(start, kinds)
         .find_map(|disk| virtax_cluster::apply::held_for_another(state, disk))
     {
+        return Err(crate::failure::refused(&refusal));
+    }
+    match disks_given(start, kinds).find_map(|disk| virtax_cluster::apply::lost::lost(state, disk))
+    {
+        Some(refusal) => Err(crate::failure::refused(&refusal)),
+        None => Ok(()),
+    }
+}
+
+/// A machine one of whose disks its worker said is lost, refused before
+/// anything is proposed as the change refuses it from the twelfth rules: it
+/// is not started, woken or captured.
+fn machine_not_lost(state: &virtax_cluster::state::State, machine: &str) -> Result<(), Status> {
+    match virtax_cluster::apply::lost::of_machine(state, machine) {
         Some(refusal) => Err(crate::failure::refused(&refusal)),
         None => Ok(()),
     }
@@ -1042,6 +1059,8 @@ fn point_secrets(
     }
 }
 
+#[cfg(test)]
+mod lost_tests;
 #[cfg(test)]
 mod point_secrets_tests;
 #[cfg(test)]
