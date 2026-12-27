@@ -22,7 +22,7 @@ use crate::vmm::{Orders, Processes};
 mod shape;
 
 pub use shape::{Guest, Straddled};
-use shape::{Parts, booting, fits, has_room, second_side};
+use shape::{Parts, fits, has_room, one_side};
 
 /// Names the worker that runs the machine's second processor.
 pub const WITH: &str = "straddle.with";
@@ -89,12 +89,11 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         let mut nonce = [0; NONCE];
         getrandom::fill(&mut nonce).context("the host gives no random bytes")?;
         let key = self.key_of(id, &nonce)?;
-        let block = wanted.shape.boot.0.clone();
         let asked = wire::LendRequest {
             machine: id.0.clone(),
             cpus: wanted.shape.cpus,
             memory: wanted.shape.memory,
-            block: block.clone(),
+            block: wanted.shape.boot.0.clone(),
             at: at.to_string(),
             nonce: nonce.to_vec(),
         };
@@ -103,7 +102,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .cluster
             .peer(&with)
             .with_context(|| format!("worker {with} cannot be reached"))?;
-        let port = tokio::time::timeout(LENDING, peer.lend(asked))
+        let port = tokio::time::timeout(LENDING, peer.lend(asked.clone()))
             .await
             .with_context(|| format!("worker {with} does not answer"))?
             .map_err(|status| {
@@ -119,10 +118,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .await
             .map_err(refused("run one side of the machine"))?;
         tracing::info!(%id, %with, port, lent_mib = parts.lent, "the machine starts on two workers");
-        Ok(vmm::TakeRequest {
-            fittings: Some(booting(&guest, &block)),
-            ..request
-        })
+        Ok(one_side(&asked, &guest))
     }
 
     fn key_of(&self, id: &MachineId, nonce: &[u8]) -> anyhow::Result<[u8; 32]> {
@@ -180,7 +176,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .await
             .map_err(refused("run one side of the machine"))?;
         orders
-            .take(second_side(&asked, &guest))
+            .take(one_side(&asked, &guest))
             .await
             .map_err(refused("take the machine"))?;
         tokio::spawn(run_second(id, taken, orders));

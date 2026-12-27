@@ -111,8 +111,9 @@ pub(super) fn booting(guest: &Guest, block: &str) -> vmm::Fittings {
     }
 }
 
-/// The machine as the second side makes it: the same as the first's.
-pub(super) fn second_side(asked: &wire::LendRequest, guest: &Guest) -> vmm::TakeRequest {
+/// The machine as either side makes it. Both boot the kernel, whatever the
+/// machine was made to boot by.
+pub(super) fn one_side(asked: &wire::LendRequest, guest: &Guest) -> vmm::TakeRequest {
     vmm::TakeRequest {
         machine: Some(machine::Machine {
             id: asked.machine.clone(),
@@ -207,11 +208,13 @@ mod tests {
             at: "10.0.0.2".into(),
             nonce: vec![1; 16],
         };
-        let taken = second_side(&asked, &guest);
+        let taken = one_side(&asked, &guest);
         assert_eq!(taken.fittings, Some(booting(&guest, "boot")));
         let made = taken.machine.expect("a machine");
         assert_eq!((made.cpus, made.memory), (2, GIB));
-        assert_eq!(made.boot.expect("it boots").block, made.blocks[0].name);
+        let boot = made.boot.expect("it boots");
+        assert_eq!(boot.block, made.blocks[0].name);
+        assert_eq!(boot.by(), machine::boot::By::Kernel);
         assert_eq!(guest.kernel, Path::new("/usr/lib/virtax/straddle/bzImage"));
     }
 }
