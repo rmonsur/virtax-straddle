@@ -195,10 +195,7 @@ impl Puller {
             calls.spawn(async move {
                 let mut peer = None;
                 loop {
-                    let next = this.rest().next();
-                    let Some(batch) = next else {
-                        return None;
-                    };
+                    let batch = this.rest().next()?;
                     if let Err(end) = this.fetch(&mut peer, &batch).await {
                         return Some(end);
                     }

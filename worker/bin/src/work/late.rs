@@ -92,7 +92,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             pulled: Arc::new(Mutex::new(Pulled::default())),
             rest: Arc::new(Mutex::new(Rest::default())),
         };
-        if let Some(before) = lock(&self.coming_late).insert(id.clone(), coming) {
+        let before = lock(&self.coming_late).insert(id.clone(), coming);
+        if let Some(before) = before {
             before.stop.cancel();
         }
         let (shared, id) = (Arc::clone(self), id.clone());
