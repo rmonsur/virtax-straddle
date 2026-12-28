@@ -11,6 +11,7 @@
 mod clock;
 mod doors;
 mod far;
+mod near;
 mod processor;
 mod sides;
 
@@ -26,6 +27,7 @@ use straddle::wire::Layout;
 use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
 pub use doors::{buses, interrupts_elsewhere};
+pub use near::near_memory;
 pub use processor::{before_run, command_line, plain_features, run, runs, wait_for_start};
 pub use sides::{share, side};
 

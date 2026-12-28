@@ -19,6 +19,10 @@ pub fn side() -> Option<Server> {
     None
 }
 
+pub fn near_memory(_: u64) -> Option<Vec<u8>> {
+    None
+}
+
 pub fn attach(_: &GuestMemoryMmap) -> anyhow::Result<()> {
     Ok(())
 }

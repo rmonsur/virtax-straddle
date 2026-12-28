@@ -484,6 +484,9 @@ pub fn write(
     for entry in [fadt, madt, mcfg] {
         xsdt.add_entry(entry);
     }
+    if let Some(near) = crate::vm::straddle::near_memory(size) {
+        xsdt.add_entry(place(near)?);
+    }
     let xsdt = place(bytes(&xsdt))?;
     memory.write_slice(&bytes(&Rsdp::new(OEM, xsdt)), GuestAddress(layout::ACPI))?;
     Ok(())
