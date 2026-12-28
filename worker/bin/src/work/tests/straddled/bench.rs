@@ -78,6 +78,7 @@ impl Cluster for Half {
 
     fn straddled(&self, _machine: &MachineId) -> Option<Straddled> {
         self.other.as_ref().map(|_| Straddled {
+            disk: None,
             with: "worker-0,worker-1".into(),
             guest: Self::guest(),
         })

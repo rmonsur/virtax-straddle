@@ -41,6 +41,9 @@ pub fn runs(processor: usize) -> bool {
 /// What the machine's kernel has to know. KVM's own clock and the local
 /// timer's calibration are of one server; the devices' interrupts and the
 /// PCI devices, whose memory accesses go unseen, stay with the first.
+/// What the worker says to the kernel of a machine that has a disk.
+const WITH_A_DISK: &str = "straddle.disk";
+
 pub fn command_line(given: &str, vcpus: &[VcpuFd]) -> anyhow::Result<String> {
     let (Some(_), Some(first)) = (side(), vcpus.first()) else {
         return Ok(given.to_owned());
@@ -49,8 +52,13 @@ pub fn command_line(given: &str, vcpus: &[VcpuFd]) -> anyhow::Result<String> {
         return Ok(given.to_owned());
     }
     let khz = first.get_tsc_khz()?;
+    // A disk is behind PCI; without one the machine need not look for it.
+    let pci = match given.split(' ').any(|word| word == WITH_A_DISK) {
+        true => "",
+        false => " pci=off",
+    };
     Ok(format!(
-        "{given} straddle no-kvmclock tsc=reliable tsc_early_khz={khz} irqaffinity=0 pci=off"
+        "{given} straddle no-kvmclock tsc=reliable tsc_early_khz={khz} irqaffinity=0{pci}"
     ))
 }
 

@@ -25,7 +25,7 @@ use straddle::real_memory::RealMemory;
 use straddle::wire::Layout;
 use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
-pub use doors::buses;
+pub use doors::{buses, interrupts_elsewhere};
 pub use processor::{before_run, command_line, plain_features, run, runs, wait_for_start};
 pub use sides::{share, side};
 

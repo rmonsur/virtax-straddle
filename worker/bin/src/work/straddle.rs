@@ -6,6 +6,7 @@
 //! key from the cluster's node key, so that no key goes over the network.
 
 use std::net::{Ipv4Addr, TcpListener};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,11 +23,15 @@ use crate::vmm::{Orders, Processes};
 mod shape;
 
 pub use shape::{Guest, Straddled};
-use shape::{Parts, fits, has_room, one_side};
+use shape::{Parts, disk_file, fits, has_room, one_side};
 
 /// Names the machine's workers, with commas between them. The cluster may start
 /// a machine again on another worker than before, so both are named.
 pub const WITH: &str = "straddle.with";
+/// Names the file under [`DISKS`] that is the machine's disk, on the worker
+/// its first processor runs on. The file is that worker's alone.
+pub const DISK: &str = "straddle.disk";
+const DISKS: &str = "/var/lib/virtax/straddle";
 /// Where the second side listens for the first, one port for each machine.
 const PORTS: std::ops::Range<u16> = 7300..7400;
 const NONCE: usize = 16;
@@ -85,7 +90,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         orders: &mut Orders,
         request: vmm::TakeRequest,
     ) -> anyhow::Result<vmm::TakeRequest> {
-        let Some(Straddled { with, guest }) = self.parts.cluster.straddled(id) else {
+        let Some(Straddled { with, guest, disk }) = self.parts.cluster.straddled(id) else {
             return Ok(request);
         };
         let parts = fits(wanted)?;
@@ -112,7 +117,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .await
             .map_err(refused("run one side of the machine"))?;
         tracing::info!(%id, %with, port, lent_mib = parts.lent, "the machine starts on two workers");
-        Ok(one_side(&asked, &guest))
+        let disk = disk
+            .map(|name| disk_file(Path::new(DISKS), &name))
+            .transpose()?;
+        Ok(one_side(&asked, &guest, disk.as_deref()))
     }
 
     /// Has the worker `with` start the machine's second side, and gives the
@@ -172,7 +180,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .await
             .map_err(refused("run one side of the machine"))?;
         orders
-            .take(one_side(&asked, &guest))
+            .take(one_side(&asked, &guest, None))
             .await
             .map_err(refused("take the machine"))?;
         tokio::spawn(run_second(id, taken, orders));

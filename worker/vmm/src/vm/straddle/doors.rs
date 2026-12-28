@@ -17,6 +17,9 @@ const NMI_VECTOR: u8 = 2;
 const NMI: u32 = 0b100 << 8;
 const LAPIC: u32 = 0xfee0_0000;
 const DESTINATION_SHIFT: u32 = 12;
+const DESTINATION: u32 = 0xff;
+/// Set in a message whose destination is a set of processors, not one's number.
+const DESTINATION_IS_A_SET: u32 = 1 << 2;
 
 const IOAPIC_VERSION: u32 = 1;
 const IOAPIC_VERSION_VALUE: u32 = 0x11 | (23 << 16);
@@ -31,6 +34,35 @@ pub fn interrupt_any(vm: &VmFd, engine: &Shared, written: u64) -> anyhow::Result
         }
         elsewhere => Ok(engine.tell(elsewhere)?),
     }
+}
+
+/// The processor a device's message goes to: the first, when it names several.
+fn processor_of(address_lo: u32) -> u32 {
+    let destination = (address_lo >> DESTINATION_SHIFT) & DESTINATION;
+    match address_lo & DESTINATION_IS_A_SET {
+        0 => destination,
+        _ if destination == 0 => 0,
+        _ => destination.trailing_zeros(),
+    }
+}
+
+/// Sends a device's interrupt to the other server when the processor it is
+/// for runs there, and says whether it did: this server's KVM would drop it.
+pub fn interrupts_elsewhere(address_lo: u32, data: u32) -> bool {
+    let processor = processor_of(address_lo);
+    if side().is_none() || super::runs(processor as usize) {
+        return false;
+    }
+    let vector = data.to_le_bytes()[0];
+    let told = shared().and_then(|engine| Ok(engine.tell(Aside::Interrupt { processor, vector })?));
+    if let Err(error) = told {
+        tracing::error!(
+            processor,
+            vector,
+            "a device's interrupt does not reach the other server: {error:#}"
+        );
+    }
+    true
 }
 
 /// Interrupts a processor that runs here.
@@ -147,5 +179,29 @@ pub fn buses(vm: &Arc<VmFd>, mut ports: Bus, memory: Bus) -> anyhow::Result<(Bus
             Ok((ports, memory))
         }
         Some(Server::Second) => Ok(Far::buses(vm, &shared()?)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_names_its_processor_by_number_or_as_the_first_of_a_set() {
+        let one = |processor: u32| LAPIC | (processor << DESTINATION_SHIFT);
+        assert_eq!([0, 1].map(|processor| processor_of(one(processor))), [0, 1]);
+        let set = |processors: u32| one(processors) | DESTINATION_IS_A_SET;
+        assert_eq!(
+            [0b01, 0b10, 0b11, 0].map(|which| processor_of(set(which))),
+            [0, 1, 0, 0]
+        );
+    }
+
+    #[test]
+    fn a_machine_on_one_server_has_no_interrupt_for_another() {
+        assert!(!interrupts_elsewhere(
+            LAPIC | (1 << DESTINATION_SHIFT),
+            0x31
+        ));
     }
 }
