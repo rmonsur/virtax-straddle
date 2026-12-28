@@ -331,7 +331,9 @@ impl Msix {
             return;
         };
         if deliverable(&state, &entry) {
-            self.signal(index);
+            if !super::straddle::interrupts_elsewhere(entry.address_lo, entry.data) {
+                self.signal(index);
+            }
         } else {
             state.pending[index] = true;
         }
@@ -443,7 +445,10 @@ impl Msix {
         for index in 0..state.entries.len() {
             if state.pending[index] && deliverable(state, &state.entries[index]) {
                 state.pending[index] = false;
-                self.signal(index);
+                let entry = state.entries[index];
+                if !super::straddle::interrupts_elsewhere(entry.address_lo, entry.data) {
+                    self.signal(index);
+                }
             }
         }
     }

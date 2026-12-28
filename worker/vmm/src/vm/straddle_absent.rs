@@ -37,6 +37,10 @@ pub fn runs(_: usize) -> bool {
     true
 }
 
+pub fn interrupts_elsewhere(_: u32, _: u32) -> bool {
+    false
+}
+
 pub fn wait_for_start(_: usize, _: &Vcpu, _: impl Fn() -> bool) -> anyhow::Result<()> {
     Ok(())
 }

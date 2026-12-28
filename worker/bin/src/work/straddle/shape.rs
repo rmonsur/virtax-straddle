@@ -20,12 +20,16 @@ const COMMAND_LINE: &str =
 /// A disk of no size: a vmm wants a boot block, and this machine boots from
 /// its initramfs.
 const NO_DISK: &str = "/dev/null";
+/// Tells the vmm and the guest that there is a disk after all.
+const WITH_A_DISK: &str = "straddle.disk";
 
 /// The workers a machine's label names, and what the machine boots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Straddled {
     pub with: String,
     pub guest: Guest,
+    /// The name of the file that is its disk, if it has one.
+    pub disk: Option<String>,
 }
 
 /// The kernel that knows of two servers and its initramfs, which each worker
@@ -95,24 +99,45 @@ pub(super) fn fits(wanted: &Machine) -> anyhow::Result<Parts> {
     Parts::of(wanted.shape.cpus, wanted.shape.memory)
 }
 
-pub(super) fn booting(guest: &Guest, block: &str) -> vmm::Fittings {
+/// The file `name` of `directory`, for a machine's disk.
+pub(super) fn disk_file(directory: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    ensure!(super::is_name(name), "{name:?} is no name of a disk's file");
+    let file = directory.join(name);
+    ensure!(
+        file.is_file(),
+        "this worker has no file {} for the machine's disk",
+        file.display()
+    );
+    Ok(file)
+}
+
+fn booting(guest: &Guest, block: &str, disk: Option<&Path>) -> vmm::Fittings {
+    let command_line = match disk {
+        Some(_) => format!("{COMMAND_LINE} {WITH_A_DISK}"),
+        None => COMMAND_LINE.to_owned(),
+    };
     vmm::Fittings {
         boot: Some(vmm::fittings::Boot::Kernel(vmm::KernelBoot {
             kernel: guest.kernel.display().to_string(),
-            command_line: COMMAND_LINE.to_owned(),
+            command_line,
             initramfs: Some(guest.initramfs.display().to_string()),
         })),
         files: vec![vmm::File {
             block: block.to_owned(),
-            file: NO_DISK.to_owned(),
+            file: disk.map_or_else(|| NO_DISK.to_owned(), |disk| disk.display().to_string()),
         }],
         ..vmm::Fittings::default()
     }
 }
 
 /// The machine as either side makes it. Both boot the kernel, whatever the
-/// machine was made to boot by.
-pub(super) fn one_side(asked: &wire::LendRequest, guest: &Guest) -> vmm::TakeRequest {
+/// machine was made to boot by; the disk is the first side's alone, which has
+/// every device of the machine.
+pub(super) fn one_side(
+    asked: &wire::LendRequest,
+    guest: &Guest,
+    disk: Option<&Path>,
+) -> vmm::TakeRequest {
     vmm::TakeRequest {
         machine: Some(machine::Machine {
             id: asked.machine.clone(),
@@ -132,7 +157,7 @@ pub(super) fn one_side(asked: &wire::LendRequest, guest: &Guest) -> vmm::TakeReq
             }),
             nets: Vec::new(),
         }),
-        fittings: Some(booting(guest, &asked.block)),
+        fittings: Some(booting(guest, &asked.block, disk)),
     }
 }
 
@@ -207,13 +232,37 @@ mod tests {
             at: "10.0.0.2".into(),
             nonce: vec![1; 16],
         };
-        let taken = one_side(&asked, &guest);
-        assert_eq!(taken.fittings, Some(booting(&guest, "boot")));
+        let taken = one_side(&asked, &guest, None);
+        assert_eq!(taken.fittings, Some(booting(&guest, "boot", None)));
         let made = taken.machine.expect("a machine");
         assert_eq!((made.cpus, made.memory), (2, GIB));
         let boot = made.boot.expect("it boots");
         assert_eq!(boot.block, made.blocks[0].name);
         assert_eq!(boot.by(), machine::boot::By::Kernel);
         assert_eq!(guest.kernel, Path::new("/usr/lib/virtax/straddle/bzImage"));
+    }
+
+    #[test]
+    fn a_disk_is_the_machines_file_and_the_guest_is_told_of_it() {
+        let guest = Guest::beside(Path::new("/usr/lib/virtax/bzImage"));
+        let with = booting(&guest, "boot", Some(Path::new("/disks/debian")));
+        assert_eq!(with.files[0].file, "/disks/debian");
+        assert_eq!(booting(&guest, "boot", None).files[0].file, NO_DISK);
+        let told = |fittings: vmm::Fittings| match fittings.boot {
+            Some(vmm::fittings::Boot::Kernel(kernel)) => kernel.command_line.ends_with(WITH_A_DISK),
+            _ => false,
+        };
+        assert!(told(with) && !told(booting(&guest, "boot", None)));
+    }
+
+    #[test]
+    fn a_disks_name_reaches_no_other_directory_and_no_missing_file() {
+        let disks = tempfile::tempdir().expect("a directory");
+        std::fs::write(disks.path().join("debian"), "").expect("a file");
+        let file = |name: &str| disk_file(disks.path(), name);
+        assert_eq!(file("debian").expect("found"), disks.path().join("debian"));
+        for wrong in ["../debian", "", "/etc/passwd", "gone"] {
+            assert!(file(wrong).is_err(), "{wrong}");
+        }
     }
 }
