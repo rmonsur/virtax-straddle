@@ -2,6 +2,7 @@
 //! goes on after either worker started again: a machine runs on through that.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -10,6 +11,9 @@ use super::super::module_calls::Placed;
 use super::super::{Cluster, HeldMachine, Processes, Shared, durable, lock, memory_name};
 use super::Coming;
 use crate::names::{MachineId, NodeName};
+
+/// How long until a memory that could not be read is tried again.
+const READ_AGAIN: Duration = Duration::from_secs(1);
 
 /// A move that is not over though the machine runs, as held.json has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,9 +58,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         for (id, regions, unfinished) in unfinished {
             match unfinished {
                 Unfinished::Comes { from, attempt } => self.comes_on(&id, regions, from, attempt),
-                Unfinished::Owed { attempt } => self.owes_on(&id, &regions, &attempt),
+                Unfinished::Owed { attempt } => self.owes_on(&id, regions, attempt),
             }
         }
+        self.owing.knows_all();
     }
 
     /// Which pages came is not known any more, so all are asked for: the host
@@ -83,14 +88,36 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         self.pull(id, coming, whole);
     }
 
-    fn owes_on(&self, id: &MachineId, regions: &[Placed], attempt: &str) {
+    /// Answers for the pages again; a memory that cannot be read is owed all
+    /// the same, and tried until it can.
+    fn owes_on(self: &Arc<Self>, id: &MachineId, regions: Vec<Placed>, attempt: String) {
+        self.owing.owe_unread(&id.0, &attempt);
+        if self.reads_owed(id, &regions, &attempt) {
+            return;
+        }
+        let (shared, id) = (Arc::clone(self), id.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(READ_AGAIN).await;
+                if shared.owing.all_came(&id.0).is_none()
+                    || shared.reads_owed(&id, &regions, &attempt)
+                {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn reads_owed(&self, id: &MachineId, regions: &[Placed], attempt: &str) -> bool {
         match self.parts.memory.reading_last(&memory_name(id), regions) {
             Ok(memory) => {
-                self.owing.owe(&id.0, attempt, memory);
+                self.owing.readable(&id.0, attempt, memory);
                 tracing::info!(%id, "this worker still owes pages of a machine that moved, and answers for them again");
+                true
             }
             Err(error) => {
-                tracing::error!(%id, "this worker cannot read the pages it still owes of a machine that moved: {error:#}");
+                tracing::error!(%id, "this worker cannot read the pages it still owes of a machine that moved, and tries again: {error:#}");
+                false
             }
         }
     }

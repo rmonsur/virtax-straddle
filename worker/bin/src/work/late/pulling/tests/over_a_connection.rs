@@ -138,6 +138,7 @@ fn bench() -> Bench {
     let socket = directory.path().join("workers.sock");
     let (peers, asked) = crate::peers::peers();
     let owing = peers.owing();
+    owing.knows_all();
     let stop = CancellationToken::new();
     let (at, stopped) = (socket.clone(), stop.clone());
     tokio::spawn(async move {

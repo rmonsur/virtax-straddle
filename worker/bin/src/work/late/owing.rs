@@ -19,25 +19,45 @@ const AHEAD: usize = 2;
 
 type Chunks = mpsc::Receiver<Result<PageChunk, Status>>;
 
-/// The machines this worker still owes pages of.
+/// The machines this worker still owes pages of. "Not found" ends the machine
+/// where it runs, so it is said only once this worker knows all it owes, and
+/// never of a memory it owes and cannot read just now.
 #[derive(Clone, Default)]
-pub struct Owing(Arc<Mutex<HashMap<String, Owed>>>);
+pub struct Owing(Arc<Mutex<Debts>>);
+
+#[derive(Default)]
+struct Debts {
+    /// What this worker owed as it last stopped is in `owed` again.
+    known: bool,
+    owed: HashMap<String, Owed>,
+}
 
 struct Owed {
     attempt: String,
-    memory: Arc<dyn PagesOut>,
+    /// None while it cannot be read.
+    memory: Option<Arc<dyn PagesOut>>,
     all_came: watch::Sender<bool>,
 }
 
 impl Owing {
-    fn owed(&self) -> MutexGuard<'_, HashMap<String, Owed>> {
+    fn debts(&self) -> MutexGuard<'_, Debts> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Answers for the pages of `machine` out of `memory`, to the worker that
     /// takes it under `attempt`, until they are forgiven.
     pub fn owe(&self, machine: &str, attempt: &str, memory: Arc<dyn PagesOut>) {
-        self.owed().insert(
+        self.owe_perhaps(machine, attempt, Some(memory));
+    }
+
+    /// As [`Owing::owe`], of a memory that cannot be read yet: whoever asks
+    /// for its pages is told to ask again.
+    pub fn owe_unread(&self, machine: &str, attempt: &str) {
+        self.owe_perhaps(machine, attempt, None);
+    }
+
+    fn owe_perhaps(&self, machine: &str, attempt: &str, memory: Option<Arc<dyn PagesOut>>) {
+        self.debts().owed.insert(
             machine.to_owned(),
             Owed {
                 attempt: attempt.to_owned(),
@@ -47,16 +67,35 @@ impl Owing {
         );
     }
 
+    /// The memory of `machine` can be read after all; false when its pages
+    /// are not owed any more.
+    pub fn readable(&self, machine: &str, attempt: &str, memory: Arc<dyn PagesOut>) -> bool {
+        let mut debts = self.debts();
+        let owed = debts.owed.get_mut(machine);
+        let Some(owed) = owed.filter(|owed| owed.attempt == attempt) else {
+            return false;
+        };
+        owed.memory = Some(memory);
+        true
+    }
+
+    /// Whatever this worker owed as it last stopped is owed again: from now
+    /// on what is not here is owed no more.
+    pub fn knows_all(&self) {
+        self.debts().known = true;
+    }
+
     /// Answers no more for `machine`: its pages came, or it never left.
     pub fn forgive(&self, machine: &str) {
-        let owed = self.owed().remove(machine);
+        let owed = self.debts().owed.remove(machine);
         drop(owed);
     }
 
     /// Whether every page of `machine` came, to be waited for; none when
     /// nothing is owed.
     pub fn all_came(&self, machine: &str) -> Option<watch::Receiver<bool>> {
-        self.owed()
+        self.debts()
+            .owed
             .get(machine)
             .map(|owed| owed.all_came.subscribe())
     }
@@ -66,21 +105,19 @@ impl Owing {
         let runs = asked_runs(&asked)?;
         let (chunks, answer) = mpsc::channel(AHEAD);
         let memory = {
-            let owed = self.owed();
-            let found = owed
+            let debts = self.debts();
+            let found = debts
+                .owed
                 .get(&asked.machine)
                 .filter(|owed| owed.attempt == asked.attempt)
-                .ok_or_else(|| {
-                    Status::not_found(format!(
-                        "this worker holds no memory of machine {} for that move",
-                        asked.machine
-                    ))
-                })?;
+                .ok_or_else(|| debts.nothing_of(&asked.machine))?;
             if asked.all_came {
                 found.all_came.send_replace(true);
                 return Ok(answer);
             }
-            Arc::clone(&found.memory)
+            found.memory.clone().ok_or_else(|| {
+                Status::unavailable("the memory cannot be read just now: ask again")
+            })?
         };
         tokio::task::spawn_blocking(move || {
             if let Err(error) = send(memory.as_ref(), &runs, &chunks) {
@@ -90,6 +127,19 @@ impl Owing {
             }
         });
         Ok(answer)
+    }
+}
+
+impl Debts {
+    fn nothing_of(&self, machine: &str) -> Status {
+        match self.known {
+            true => Status::not_found(format!(
+                "this worker holds no memory of machine {machine} for that move"
+            )),
+            false => Status::unavailable(
+                "this worker started just now and does not know yet what it owes: ask again",
+            ),
+        }
     }
 }
 
@@ -151,104 +201,4 @@ fn chunk(carried: Carried) -> PageChunk {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MACHINE: &str = "m";
-    const ATTEMPT: &str = "m-1";
-
-    /// Every page holds its own number, and every fourth is zeros.
-    struct Numbered;
-
-    impl PagesOut for Numbered {
-        fn read(&self, at: u64, into: &mut [u8]) -> anyhow::Result<()> {
-            for (index, page) in into.chunks_mut(PAGE as usize).enumerate() {
-                page.fill(numbered(at / PAGE + index as u64));
-            }
-            Ok(())
-        }
-    }
-
-    fn numbered(page: u64) -> u8 {
-        (page % 4) as u8
-    }
-
-    fn asks(runs: &[(u64, u64)]) -> LateRequest {
-        LateRequest {
-            machine: MACHINE.into(),
-            attempt: ATTEMPT.into(),
-            runs: runs
-                .iter()
-                .map(|(at, len)| Run { at: *at, len: *len }.into())
-                .collect(),
-            all_came: false,
-        }
-    }
-
-    fn owing() -> Owing {
-        let owing = Owing::default();
-        owing.owe(MACHINE, ATTEMPT, Arc::new(Numbered));
-        owing
-    }
-
-    #[tokio::test]
-    async fn the_pages_asked_for_are_answered_and_no_other() {
-        let mut answer = owing()
-            .answer(asks(&[(4 * PAGE, 4 * PAGE), (64 * PAGE, PAGE)]))
-            .expect("answered");
-        let mut pages = Vec::new();
-        while let Some(chunk) = answer.recv().await {
-            let chunk = chunk.expect("the pages are read");
-            let mut data = chunk.data.as_ref();
-            for run in &chunk.runs {
-                for page in run.at / PAGE..(run.at + run.len) / PAGE {
-                    let byte = match run.zeros {
-                        true => 0,
-                        false => {
-                            let (page, rest) = data.split_at(PAGE as usize);
-                            data = rest;
-                            page[0]
-                        }
-                    };
-                    pages.push((page, byte));
-                }
-            }
-        }
-        let wanted: Vec<(u64, u8)> = [4, 5, 6, 7, 64].map(|page| (page, numbered(page))).to_vec();
-        assert_eq!(pages, wanted);
-    }
-
-    #[tokio::test]
-    async fn another_attempt_a_part_of_a_page_and_too_much_are_refused() {
-        let owing = owing();
-        let another = LateRequest {
-            attempt: "m-2".into(),
-            ..asks(&[(0, PAGE)])
-        };
-        for (asked, code) in [
-            (another, tonic::Code::NotFound),
-            (asks(&[(1, PAGE)]), tonic::Code::InvalidArgument),
-            (
-                asks(&[(0, MOST_ASKED + PAGE)]),
-                tonic::Code::InvalidArgument,
-            ),
-        ] {
-            assert_eq!(owing.answer(asked).expect_err("refused").code(), code);
-        }
-    }
-
-    #[tokio::test]
-    async fn the_memory_is_owed_until_every_page_came() {
-        let owing = owing();
-        let came = owing.all_came(MACHINE).expect("owed");
-        assert!(!*came.borrow());
-        let done = LateRequest {
-            all_came: true,
-            ..asks(&[])
-        };
-        assert!(owing.answer(done).expect("heard").recv().await.is_none());
-        assert!(*came.borrow());
-        owing.forgive(MACHINE);
-        assert!(owing.all_came(MACHINE).is_none());
-    }
-}
+mod tests;
