@@ -183,17 +183,7 @@ impl Coming {
     async fn mark(&self, runs: Vec<Run>) -> anyhow::Result<Vec<Run>> {
         let (pages, regions) = (Arc::clone(&self.pages), Arc::clone(&self.regions));
         blocking(move || {
-            for (region, at, size) in regions.iter() {
-                let whole = [(region.clone(), *at, *size)];
-                let of_region: Vec<(u64, u64)> = runs
-                    .iter()
-                    .flat_map(|run| laying::pieces(&whole, *run))
-                    .map(|(_, piece)| (piece.at, piece.len))
-                    .collect();
-                if !of_region.is_empty() {
-                    pages.late(region, &of_region)?;
-                }
-            }
+            laying::name(pages.as_ref(), &regions, &runs)?;
             Ok(runs)
         })
         .await

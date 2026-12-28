@@ -1,11 +1,17 @@
 //! Where a page of a machine's memory lies in its regions, and laying what
 //! came there.
 
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+
 use super::super::module_calls::Placed;
-use super::super::straight::Run;
+use super::super::straight::{Run, units};
 use crate::memory::late::{LatePages, NotLaid};
 use crate::names::RegionName;
 use crate::proto::PageChunk;
+
+const PAGE: u64 = 4096;
 
 /// `run` region by region: each region, where the piece starts in it, and its
 /// bytes. What lies in no region is left out.
@@ -24,6 +30,35 @@ pub fn pieces(regions: &[Placed], run: Run) -> Vec<(&RegionName, Run)> {
             })
         })
         .collect()
+}
+
+/// Makes `runs` late region by region. The module says how many pages it then
+/// waits for: a page it was named and does not wait for would be read as an
+/// earlier round left it, so fewer than named is an error.
+pub fn name(pages: &dyn LatePages, regions: &[Placed], runs: &[Run]) -> anyhow::Result<()> {
+    let runs = units(runs);
+    for placed in regions {
+        let of_region: Vec<(u64, u64)> = runs
+            .iter()
+            .flat_map(|run| pieces(std::slice::from_ref(placed), *run))
+            .map(|(_, piece)| (piece.at, piece.len))
+            .collect();
+        if of_region.is_empty() {
+            continue;
+        }
+        let region = &placed.0;
+        pages.late(region, &of_region)?;
+        let left = pages
+            .awaited(region, Duration::ZERO)?
+            .with_context(|| format!("{region} is gone"))?
+            .left;
+        let named = of_region.iter().map(|(_, len)| len).sum::<u64>() / PAGE;
+        ensure!(
+            left >= named,
+            "{named} pages of {region} were named late, and the host module waits for {left}"
+        );
+    }
+    Ok(())
 }
 
 /// Lays what `chunk` carries and says how many bytes of the machine's memory
@@ -79,3 +114,6 @@ fn lay_run(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

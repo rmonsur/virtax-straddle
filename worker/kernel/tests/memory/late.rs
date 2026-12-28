@@ -381,6 +381,35 @@ fn came(page: u64) -> u8 {
     (page % 200) as u8 + 0x20
 }
 
+/// More runs than the module copies from its caller at once, and a last part
+/// that is neither whole nor small.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn every_run_of_a_long_list_is_late() {
+    const NAMED: u64 = 200;
+    let control = crate::common::open().unwrap();
+    let name = format!("late-many-runs-{}", std::process::id());
+    let region = received(&control, &name);
+    let one_by_one: Vec<(u64, u64)> = (0..NAMED).map(|page| (page, 1)).collect();
+    control
+        .late(&region.name, &runs(&one_by_one))
+        .unwrap()
+        .unwrap();
+    let awaited = control
+        .awaited(&region.name, Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    assert_eq!(awaited.left, NAMED);
+    control
+        .arrive_zeros(&region.name, runs(&[(0, NAMED)])[0])
+        .unwrap()
+        .unwrap();
+    let vmm = taken(&name);
+    assert_eq!(vmm.address().read(0), 0);
+    assert_eq!(vmm.address().read(NAMED), 0x11);
+    removed(&control, vec![(region, vmm)]);
+}
+
 /// `mapped` maps a memory as a vmm does, with nothing late in it: such a
 /// region answers that it waits for nothing.
 #[test]

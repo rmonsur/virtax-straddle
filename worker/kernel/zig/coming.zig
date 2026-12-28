@@ -60,7 +60,9 @@ fn markRuns(pages: *Late, region: *Region, from: u64, count: u64) c_int {
     defer kernel.heap.free(held);
     var done: u64 = 0;
     while (done < count) {
-        const now = @min(count - done, at_once);
+        // Typed: @min with a small constant is a u8, which the bytes of the
+        // runs do not fit in.
+        const now: u64 = @min(count - done, at_once);
         const copied = kernel.heap.copyFromUser(held, from +% done *% @sizeOf(abi.Pages), now * @sizeOf(abi.Pages));
         if (copied != 0) return copied;
         for (held[0..now]) |run| {
@@ -108,7 +110,7 @@ pub fn awaited(argument: *abi.Awaited) c_int {
     argument.count = 0;
     argument.left = 0;
     const pages = Late.of(region) orelse return failed(argument, .none);
-    const most = @min(argument.capacity, at_once);
+    const most: u64 = @min(argument.capacity, at_once);
     if (argument.wait_ms != 0) pages.waitAsked(@min(argument.wait_ms, longest_wait_ms));
     if (most != 0) {
         const held = kernel.heap.many(abi.Pages, most) orelse return -E.NOMEM;
