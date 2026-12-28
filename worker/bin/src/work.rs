@@ -1013,7 +1013,7 @@ struct KeptReader {
 /// What a move's rounds leave for the switch.
 struct Rounds {
     /// What is left to send with the last.
-    left: Vec<straight::Run>,
+    left: straight::Left,
     /// Whether the other worker said, holding the last round, that a vmm is
     /// built ahead for the machine there.
     prepared: bool,
@@ -1036,7 +1036,7 @@ struct Rounds {
 impl Rounds {
     fn none() -> Self {
         Self {
-            left: Vec::new(),
+            left: straight::Left::default(),
             prepared: false,
             disks: None,
             disks_ready: false,
@@ -1253,6 +1253,12 @@ struct Shared<C, P> {
     guests: crate::services::Guests,
     library: Option<crate::services::library::Library>,
     showing: crate::peers::Showing,
+    /// Whether a move ends with pages still to come rather than called off.
+    move_late: bool,
+    /// The pages this worker still owes of machines that moved.
+    owing: late::owing::Owing,
+    /// The machines that run here with pages still to come.
+    coming_late: Mutex<BTreeMap<MachineId, late::Coming>>,
     vmm_telemetry: Option<virtax_program::telemetry::VmmForwarder>,
     telemetry_attached: Arc<Mutex<BTreeSet<PathBuf>>>,
     wake: tokio::sync::mpsc::UnboundedSender<()>,
@@ -3151,6 +3157,9 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 guests: crate::services::Guests::default(),
                 library: None,
                 showing: crate::peers::Showing::default(),
+                move_late: false,
+                owing: late::owing::Owing::default(),
+                coming_late: Mutex::default(),
                 vmm_telemetry: None,
                 telemetry_attached: Arc::new(Mutex::new(BTreeSet::new())),
                 gate: Arc::default(),
@@ -3307,6 +3316,13 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
 
     /// The assets this worker's moves show the workers they go to, as its
     /// peers' server answers for them.
+    pub fn with_late(mut self, move_late: bool, owing: late::owing::Owing) -> Self {
+        let shared = self.shared_mut();
+        shared.move_late = move_late;
+        shared.owing = owing;
+        self
+    }
+
     pub fn with_showing(mut self, showing: crate::peers::Showing) -> Self {
         self.shared_mut().showing = showing;
         self
@@ -7563,6 +7579,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             first.again,
         );
         let mut next = Some(first);
+        let mut late = Vec::new();
         loop {
             let chunk = match next.take() {
                 Some(chunk) => chunk,
@@ -7571,6 +7588,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                     None => break,
                 },
             };
+            late.extend(chunk.late.iter().map(|run| straight::Run {
+                at: run.at,
+                len: run.len,
+            }));
             laying
                 .lay(laying::Chunk {
                     at: chunk.at,
@@ -7604,6 +7625,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 })?
                 .map_err(|_| anyhow!("the parts of the last of machine {id} were forgotten"))?;
             lock(&self.last_parts).remove(&(id.clone(), attempt.clone()));
+        }
+        if !late.is_empty() {
+            self.come_late(&id, &attempt, late).await?;
         }
         let written = started.elapsed();
         match self.receiving.lock().await.get_mut(&id) {
@@ -11426,6 +11450,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.stay(id, wanted, to, &why, None).await;
             return Ok(());
         }
+        if let Some(from) = self.shared.still_comes_from(id) {
+            let why = format!("some of its memory is still to come from {from}");
+            tracing::warn!(%id, %to, "the move is called off: {why}");
+            self.stay(id, wanted, to, &why, None).await;
+            return Ok(());
+        }
         // A new move of it: whatever it was brought back from is over, and
         // nothing of this move's switch is taken back as that one was.
         lock(&self.shared.brought_back).remove(id);
@@ -11489,6 +11519,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     straight::Takes {
                         runs: answer.get_ref().runs,
                         parts: answer.get_ref().parts,
+                        late: answer.get_ref().late,
                     },
                 );
             }
@@ -11629,7 +11660,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         to: &NodeName,
         point: &PointId,
         still: Instant,
-        left: Vec<straight::Run>,
+        left: straight::Left,
         built: &Option<vmm::AsBuilt>,
         window: &mut Option<durable::Window>,
     ) -> anyhow::Result<Handed> {
@@ -11686,7 +11717,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 .cloned()
                 .ok_or_else(|| anyhow!("it has no memory on this worker"))?;
             let memory = self.parts.memory.clone();
-            let carried: u64 = left.iter().map(|run| run.len).sum();
+            let carried: u64 = left.runs.iter().map(|run| run.len).sum();
             let regions: Vec<module_calls::Placed> = held
                 .regions
                 .iter()
@@ -11696,7 +11727,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 .await
                 .context("the host module does not say what the machine wrote last")?;
             let written_since: u64 = fresh.iter().map(|run| run.len).sum();
-            let mut runs = left;
+            let mut runs = left.runs;
             runs.extend(fresh);
             tracing::info!(%id, %to, carried_bytes = carried, written_bytes = written_since, "the last carries what the rounds left and what was written since");
             let reader =
@@ -11711,7 +11742,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     reader.share(),
                     straight::units(&runs),
                     &id.0,
-                    taken.state.0.clone(),
+                    straight::Last {
+                        state: taken.state.0.clone(),
+                        late: Vec::new(),
+                    },
                     self.takes(to),
                     &self.attempt,
                     self.again,
@@ -11946,6 +11980,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let mut would_end: Option<Instant> = None;
         let rounds_began = Instant::now();
         let mut ending = straight::Ending::with_recent(self.recent_rate(to));
+        let mut late = late::rule::Late::of(self.move_late && self.takes(to).late);
         // Set once the rule has said the rounds end, while the switch waits on
         // the other worker or the disks: the rounds sent meanwhile are not the
         // rule's to slow the machine or call the move off by.
@@ -12041,11 +12076,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             let mut judged = false;
             let next_of = match switching {
                 Some(why) => {
-                    if straight::still_ends(
-                        left,
-                        ending.waiting_rate(),
-                        straight::budget(still, rest),
-                    ) {
+                    if late == late::rule::Late::Does
+                        || straight::still_ends(
+                            left,
+                            ending.waiting_rate(),
+                            straight::budget(still, rest),
+                        )
+                    {
                         straight::Next::Switch(why)
                     } else {
                         tracing::info!(%id, %to, round, left_bytes = left, "a round sent while the switch waited left more than the end allows: the rounds go on as before");
@@ -12055,20 +12092,18 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
                 None => {
                     judged = true;
-                    ending.next(
-                        straight::Ran {
-                            round,
-                            left,
-                            before,
-                            rate: sent.rate(),
-                            written: left as f64 / writing.as_secs_f64().max(1e-3),
-                            sent: sent.data + sent.zeros,
-                        },
-                        still,
-                        rest,
-                        straight::MOST_ROUNDS,
-                        Instant::now(),
-                    )
+                    let ran = straight::Ran {
+                        round,
+                        left,
+                        before,
+                        rate: sent.rate(),
+                        written: left as f64 / writing.as_secs_f64().max(1e-3),
+                        sent: sent.data + sent.zeros,
+                    };
+                    let next = ending.next(ran, still, rest, straight::MOST_ROUNDS, Instant::now());
+                    let (now_late, next) = late.instead_of(next, ran);
+                    late = now_late;
+                    next
                 }
             };
             if judged && round == 0 && ending.counted() && share >= 1.0 {
@@ -12210,7 +12245,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         // this ask, not from the round's.
                         asked_at = Instant::now();
                         let more: u64 = fresh.iter().map(|run| run.len).sum();
-                        let passes = straight::one_more_round(left, more, sent.rate(), still, rest);
+                        let passes = late != late::rule::Late::Does
+                            && straight::one_more_round(left, more, sent.rate(), still, rest);
                         runs.extend(fresh);
                         left += more;
                         if passes {
@@ -12238,7 +12274,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             }
         };
         Ok(Rounds {
-            left: runs,
+            left: straight::Left {
+                runs,
+                late: late == late::rule::Late::Does,
+            },
             prepared,
             disks: Some(disks),
             disks_wait: disks_ready.as_ref().err().cloned(),
@@ -12491,8 +12530,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             None => self.shared.gate.may_end()?,
         }
         if matches!(leaving, Leaving::Leaves) {
+            self.owe_no_pages(id).await?;
             waiting::forget(id);
         }
+        self.shared.stop_coming_late(id).await;
         if let Some(running) = self.running.take() {
             self.sockets_remove(id);
             runs::gone(&self.shared.runs, id);
@@ -13340,6 +13381,7 @@ mod disks;
 pub(crate) mod durable;
 mod forgotten;
 mod guard;
+pub mod late;
 mod laying;
 mod left_over;
 mod module_calls;

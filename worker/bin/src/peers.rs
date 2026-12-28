@@ -11,6 +11,7 @@ use virtax_vmm::vm::arch::Shown as Processors;
 
 use crate::names::{MachineId, MemoryLayerName, NodeName};
 use crate::proto::{self as wire, workers_server::Workers};
+use crate::work::late::owing::Owing;
 
 pub type Client = wire::workers_client::WorkersClient<
     tonic::service::interceptor::InterceptedService<
@@ -159,6 +160,10 @@ pub struct Peers {
     /// coming machine's state carries are not compared, and its restore
     /// decides.
     msrs: Option<Arc<std::collections::BTreeSet<u32>>>,
+    /// The pages of moved machines this worker still answers for.
+    owing: Owing,
+    /// Whether a machine may come here with pages still to come.
+    late: bool,
 }
 
 pub fn peers() -> (Peers, mpsc::Receiver<Asking>) {
@@ -169,6 +174,8 @@ pub fn peers() -> (Peers, mpsc::Receiver<Asking>) {
             showing: Showing::default(),
             processors: None,
             msrs: None,
+            owing: Owing::default(),
+            late: false,
         },
         asked,
     )
@@ -316,6 +323,17 @@ fn send_assets(
 impl Peers {
     pub fn showing(&self) -> Showing {
         self.showing.clone()
+    }
+
+    pub fn owing(&self) -> Owing {
+        self.owing.clone()
+    }
+
+    /// These peers, who say whether a machine may come here with pages still
+    /// to come.
+    #[must_use]
+    pub fn takes_late(self, late: bool) -> Self {
+        Self { late, ..self }
     }
 
     /// These peers, who refuse a coming machine shown more than `here`.
@@ -469,6 +487,7 @@ impl Workers for Peers {
             expecting: machine,
             runs: true,
             parts: true,
+            late: self.late,
         }))
     }
 
@@ -656,6 +675,14 @@ impl Workers for Peers {
             .map_err(|_| Status::unavailable("this worker stopped before it ran its side"))?
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(wire::LendAnswer { port: port.into() }))
+    }
+
+    async fn late(
+        &self,
+        request: Request<wire::LateRequest>,
+    ) -> Result<Response<tonic::codegen::BoxStream<wire::PageChunk>>, Status> {
+        let chunks = self.owing.answer(request.into_inner())?;
+        Ok(Response::new(Box::pin(ReceiverStream::new(chunks))))
     }
 }
 

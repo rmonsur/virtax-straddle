@@ -220,6 +220,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 );
             }
             Switched::CalledOff(why) => {
+                self.shared.owing.forgive(&id.0);
                 let why = format!("{why:#}");
                 tracing::warn!(%id, %to, held_ms = still.elapsed().as_millis(), "the move is called off: {why}");
                 let volumes: Vec<VolumeName> = wanted
@@ -249,7 +250,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         wanted: &Machine,
         to: &NodeName,
         still: Instant,
-        left: Vec<straight::Run>,
+        left: straight::Left,
         built: Option<vmm::AsBuilt>,
         disks: Option<disks::DisksTold>,
         carrying: redirect::Carrying,
@@ -387,6 +388,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         }
         self.drop_move_peer(id);
         if back {
+            self.shared.owing.forgive(&id.0);
             if let Some(running) = self.running.as_mut() {
                 running.phase = Phase::Paused;
             }
@@ -450,7 +452,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         to: &NodeName,
         still: Instant,
         at_most: Duration,
-        left: Vec<straight::Run>,
+        mut left: straight::Left,
         built: Option<vmm::AsBuilt>,
         disks: Option<disks::DisksTold>,
         carrying: redirect::Carrying,
@@ -519,7 +521,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             self.parts.link.order(Order::Release(volume.clone()));
         }
         let memory = self.parts.memory.clone();
-        let carried: u64 = left.iter().map(|run| run.len).sum();
+        let carried: u64 = left.runs.iter().map(|run| run.len).sum();
         let regions: Vec<module_calls::Placed> = held
             .regions
             .iter()
@@ -529,8 +531,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .await
             .context("the host module does not say what the machine wrote last")?;
         let written: u64 = fresh.iter().map(|run| run.len).sum();
-        let mut runs = left;
-        runs.extend(fresh);
+        left.runs.extend(fresh);
+        let (runs, late) = left.split();
         // The rounds' reader reads the last only while the machine's regions
         // are those it was made for; otherwise it is let go of and the last
         // gets a reader of its own, as before the rounds kept theirs.
@@ -553,6 +555,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         };
         tracing::info!(%id, %to, carried_bytes = carried, written_bytes = written, "the last carries what the rounds left and what was written since");
         let pages = reader.share();
+        if !late.is_empty() {
+            self.shared.owing.owe(&id.0, &self.attempt, reader.share());
+        }
         let sending = async {
             let sent = tokio::time::timeout(
                 remaining(),
@@ -561,7 +566,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     pages,
                     straight::units(&runs),
                     &id.0,
-                    state.bytes,
+                    straight::Last {
+                        state: state.bytes,
+                        late,
+                    },
                     self.takes(to),
                     &self.attempt,
                     self.again,
@@ -827,6 +835,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     .collect()
             })
             .unwrap_or_default();
+        // It is sent whole now: nothing of it comes late.
+        self.shared.owing.forgive(&id.0);
         self.attempt = fresh(&id.0);
         self.again = 0;
         let mut peer = self
@@ -860,6 +870,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             straight::Takes {
                 runs: answer.runs,
                 parts: answer.parts,
+                late: answer.late,
             },
         );
         let peers = self.move_clients(peer, to);
@@ -931,7 +942,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             reader.share(),
             Vec::new(),
             &id.0,
-            saved.bytes,
+            straight::Last {
+                state: saved.bytes,
+                late: Vec::new(),
+            },
             self.takes(to),
             &self.attempt,
             0,

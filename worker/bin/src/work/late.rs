@@ -1,0 +1,228 @@
+//! A move that ends whatever the machine writes: one that writes faster than
+//! its rounds carry runs on the other worker before all of its memory came
+//! there, and the rest follows, the pages it waits for first.
+//!
+//! The worker it moved from holds the machine still until the other says that
+//! every page came. Until then the machine needs both workers.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use tokio_util::sync::CancellationToken;
+
+use super::module_calls::Placed;
+use super::straight::Run;
+use super::{Cluster, Hand, Processes, Shared, blocking, lock};
+use crate::memory::late::LatePages;
+use crate::names::{MachineId, NodeName};
+
+mod laying;
+pub mod owing;
+mod pulling;
+pub mod rule;
+
+use pulling::{End, Pulled, Puller};
+
+/// How often a worker that owes pages looks whether the machine is still
+/// where it moved to.
+const LOOKS: Duration = Duration::from_secs(1);
+
+/// The rest of a machine's memory on its way here.
+pub struct Coming {
+    attempt: String,
+    from: NodeName,
+    pages: Arc<dyn LatePages>,
+    regions: Arc<Vec<Placed>>,
+    stop: CancellationToken,
+}
+
+impl<C: Cluster, P: Processes> Shared<C, P> {
+    /// Has `runs` of machine `id`, which is about to run here, waited for by
+    /// whoever touches them, and asks the worker it comes from for them.
+    pub(super) async fn come_late(
+        self: &Arc<Self>,
+        id: &MachineId,
+        attempt: &str,
+        runs: Vec<Run>,
+    ) -> anyhow::Result<()> {
+        let pages = self
+            .parts
+            .memory
+            .late_pages()
+            .context("this worker takes no machine with pages still to come")?;
+        let from = lock(&self.expecting)
+            .get(id)
+            .map(|expected| expected.from.clone())
+            .with_context(|| format!("no machine {id} is on its way here"))?;
+        let regions: Vec<Placed> = self
+            .receiving
+            .lock()
+            .await
+            .get(id)
+            .into_iter()
+            .flat_map(|received| &received.regions)
+            .map(|region| (region.name.clone(), region.at, region.size))
+            .collect();
+        let coming = Coming {
+            attempt: attempt.to_owned(),
+            from,
+            pages,
+            regions: Arc::new(regions),
+            stop: CancellationToken::new(),
+        };
+        let runs = coming.mark(runs).await?;
+        self.pull(id, coming, runs);
+        Ok(())
+    }
+
+    fn pull(self: &Arc<Self>, id: &MachineId, coming: Coming, runs: Vec<Run>) {
+        let bytes: u64 = runs.iter().map(|run| run.len).sum();
+        tracing::info!(%id, from = %coming.from, bytes, runs = runs.len(), "the machine runs here before all of its memory came: the rest is asked for");
+        let (shared, from) = (Arc::clone(self), coming.from.clone());
+        let puller = Puller {
+            machine: id.0.clone(),
+            attempt: coming.attempt.clone(),
+            reach: Arc::new(move || shared.parts.cluster.peer(&from)),
+            pages: Arc::clone(&coming.pages),
+            regions: Arc::clone(&coming.regions),
+            stop: coming.stop.clone(),
+            pulled: Arc::new(Mutex::new(Pulled::default())),
+        };
+        if let Some(before) = lock(&self.coming_late).insert(id.clone(), coming) {
+            before.stop.cancel();
+        }
+        let (shared, id) = (Arc::clone(self), id.clone());
+        tokio::spawn(async move { shared.pull_all(&id, &puller, &runs).await });
+    }
+
+    async fn pull_all(&self, id: &MachineId, puller: &Puller, runs: &[Run]) {
+        let began = Instant::now();
+        let end = puller.pull(runs).await;
+        let pulled = lock(&puller.pulled).clone();
+        let took = began.elapsed();
+        match &end {
+            End::AllCame => tracing::info!(
+                %id,
+                bytes = pulled.bytes,
+                took_ms = took.as_millis(),
+                mb_per_s = format!("{:.0}", pulled.bytes as f64 / took.as_secs_f64() / 1e6),
+                waited_for = pulled.waits.len(),
+                wait_us_median = pulled.wait(0.5).as_micros(),
+                wait_us_99 = pulled.wait(0.99).as_micros(),
+                wait_us_most = pulled.wait(1.0).as_micros(),
+                asked_again = pulled.again,
+                "every page of the moved machine is here"
+            ),
+            End::Over => {
+                tracing::info!(%id, bytes = pulled.bytes, "the pages still to come are wanted no more: the machine is not here");
+            }
+            End::Lost(why) => {
+                tracing::error!(%id, bytes = pulled.bytes, "the pages still to come are lost, and the machine with them: {why}");
+            }
+        }
+        let ours = {
+            let mut coming = lock(&self.coming_late);
+            match coming.get(id) {
+                Some(now) if now.attempt == puller.attempt => coming.remove(id),
+                _ => None,
+            }
+        };
+        if let (End::Lost(_), Some(coming)) = (&end, &ours) {
+            coming.lose().await;
+        }
+        puller.all_came().await;
+        let _ = self.wake.send(());
+    }
+
+    /// The worker that machine `id`, which runs here, still has pages on.
+    pub(super) fn still_comes_from(&self, id: &MachineId) -> Option<NodeName> {
+        lock(&self.coming_late)
+            .get(id)
+            .map(|coming| coming.from.clone())
+    }
+
+    /// Asks for no more pages of machine `id`, whose vmm is about to end:
+    /// whatever waits for one faults, so that nothing holds its memory.
+    pub(super) async fn stop_coming_late(&self, id: &MachineId) {
+        let coming = lock(&self.coming_late).remove(id);
+        if let Some(coming) = coming {
+            coming.stop.cancel();
+            coming.lose().await;
+        }
+    }
+}
+
+impl Coming {
+    /// Makes `runs` late, and says which lie in the machine's regions.
+    async fn mark(&self, runs: Vec<Run>) -> anyhow::Result<Vec<Run>> {
+        let (pages, regions) = (Arc::clone(&self.pages), Arc::clone(&self.regions));
+        blocking(move || {
+            for (region, at, size) in regions.iter() {
+                let whole = [(region.clone(), *at, *size)];
+                let of_region: Vec<(u64, u64)> = runs
+                    .iter()
+                    .flat_map(|run| laying::pieces(&whole, *run))
+                    .map(|(_, piece)| (piece.at, piece.len))
+                    .collect();
+                if !of_region.is_empty() {
+                    pages.late(region, &of_region)?;
+                }
+            }
+            Ok(runs)
+        })
+        .await
+    }
+
+    async fn lose(&self) {
+        let (pages, regions) = (Arc::clone(&self.pages), Arc::clone(&self.regions));
+        blocking(move || {
+            for (region, _, _) in regions.iter() {
+                if let Err(error) = pages.lost(region) {
+                    tracing::warn!(%region, "what waits for pages still to come waits on: {error:#}");
+                }
+            }
+        })
+        .await;
+    }
+}
+
+impl<C: Cluster, P: Processes> Hand<C, P> {
+    /// Waits until the worker machine `id` moved to has every page of it, or
+    /// wants none any more.
+    pub(super) async fn owe_no_pages(&self, id: &MachineId) -> anyhow::Result<()> {
+        let Some(mut all_came) = self.shared.owing.all_came(&id.0) else {
+            return Ok(());
+        };
+        let began = Instant::now();
+        while !*all_came.borrow_and_update() {
+            tokio::select! {
+                _ = all_came.changed() => {}
+                () = tokio::time::sleep(LOOKS) => {}
+                () = self.stopping.cancelled() => {
+                    bail!("this worker is stopping, and the worker the machine moved to still lacks pages of it");
+                }
+            }
+            if !self.shared.is_elsewhere(id) {
+                tracing::info!(%id, "the machine is no longer on the worker it moved to: no page of it is owed");
+                break;
+            }
+        }
+        tracing::info!(%id, owed_ms = began.elapsed().as_millis(), "the worker the machine moved to needs nothing more of it");
+        self.shared.owing.forgive(&id.0);
+        Ok(())
+    }
+}
+
+impl<C: Cluster, P: Processes> Shared<C, P> {
+    fn is_elsewhere(&self, id: &MachineId) -> bool {
+        self.parts.cluster.held().is_some()
+            || self
+                .parts
+                .cluster
+                .state()
+                .machines
+                .get(id)
+                .is_some_and(|machine| machine.on.as_ref().is_some_and(|on| *on != self.node()))
+    }
+}

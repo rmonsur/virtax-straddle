@@ -76,10 +76,12 @@ async fn how_fast_a_moves_last_and_rounds_travel_scattered_against_in_one_piece(
     let packed = straight::Takes {
         runs: true,
         parts: false,
+        late: false,
     };
     let parted = straight::Takes {
         runs: true,
         parts: true,
+        late: false,
     };
     for (shape, runs, takes, peers) in [
         ("scattered, one run a chunk", scattered(), one, &shared),
@@ -109,7 +111,10 @@ async fn how_fast_a_moves_last_and_rounds_travel_scattered_against_in_one_piece(
             Arc::clone(&memory) as Arc<dyn crate::memory::PagesOut>,
             units.clone(),
             "m",
-            vec![9, 9],
+            straight::Last {
+                state: vec![9, 9],
+                late: Vec::new(),
+            },
             takes,
             "",
             0,

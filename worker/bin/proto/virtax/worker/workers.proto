@@ -36,6 +36,21 @@ service Workers {
   // A machine on two workers (Straddle): the worker it is on asks another to
   // run its second processor and to hold half of its memory.
   rpc Lend(LendRequest) returns (LendAnswer);
+  // Pages of a machine that moved and runs on the worker that asks, before all
+  // of its memory was sent: this worker holds the machine still and its memory
+  // unchanged until it is told that every page came.
+  rpc Late(LateRequest) returns (stream PageChunk);
+}
+
+message LateRequest {
+  string machine = 1;
+  // The attempt of the move, as in PageChunk.
+  string attempt = 2;
+  // The pages asked for: each run's `at` and `len`.
+  repeated Run runs = 3;
+  // Every page came, or none is wanted any more: this worker may give the
+  // machine's memory up. Nothing is answered but the end of the stream.
+  bool all_came = 4;
 }
 
 message LendRequest {
@@ -148,6 +163,9 @@ message ExpectAnswer {
   // (`part` and `parts` in LastChunk). A worker that does not say so is sent
   // it on one call, as before.
   bool parts = 3;
+  // This worker can run a machine some of whose pages are still to come
+  // (`late` in LastChunk), and asks for them with Late.
+  bool late = 4;
 }
 
 // One run of a chunk that carries several: `len` bytes from `at`, which are
@@ -289,6 +307,10 @@ message LastChunk {
   string attempt = 9;
   // As in a PageChunk: the times the rounds were sent again before it.
   uint32 again = 10;
+  // Pages that are not sent before the machine runs, by `at` and `len`: what
+  // was sent of them is old. Only in part 0, and only to a worker that says
+  // it takes them.
+  repeated Run late = 11;
 }
 
 message LastReady {

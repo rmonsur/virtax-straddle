@@ -4,6 +4,8 @@ use virtax_machine::Bytes;
 
 use crate::names::{MemoryLayerName, RegionName};
 
+pub mod late;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Made {
     pub name: RegionName,
@@ -123,6 +125,12 @@ pub trait Memory: Send + Sync + 'static {
 
     /// Lets go of this worker's own mapping of the memory named `memory`.
     fn unmap(&self, memory: &str);
+
+    /// The pages of a machine that may come after it runs; none when a page
+    /// can only come before.
+    fn late_pages(&self) -> Option<std::sync::Arc<dyn late::LatePages>> {
+        None
+    }
 }
 
 /// A machine's memory, read while the machine runs: a page read may be
@@ -982,6 +990,16 @@ impl Memory for Module {
                 })
                 .collect()
         }))
+    }
+
+    fn late_pages(&self) -> Option<std::sync::Arc<dyn late::LatePages>> {
+        match late::OfTheModule::open() {
+            Ok(late) => late.map(|late| std::sync::Arc::new(late) as _),
+            Err(error) => {
+                tracing::warn!("no machine comes here with pages still to come: {error:#}");
+                None
+            }
+        }
     }
 
     fn holds(&self, name: &MemoryLayerName) -> anyhow::Result<Vec<(u64, u64)>> {

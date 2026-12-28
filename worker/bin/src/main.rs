@@ -1077,6 +1077,8 @@ async fn serve<C: cluster::Cluster>(
         }
     };
     let showing = peers.showing();
+    let owing = peers.owing();
+    let peers = peers.takes_late(memory::late::OfTheModule::open()?.is_some());
     let workers = {
         let peers_layer = virtax_program::telemetry::grpc::GrpcServerLayer::new(
             virtax_program::telemetry::grpc::GrpcTrust::Internal,
@@ -1259,7 +1261,8 @@ async fn serve<C: cluster::Cluster>(
             .map(|(assets, name)| services::library::Library::in_assets(assets, name)),
     )
     .with_vmm_telemetry(vmm_telemetry)
-    .with_showing(showing);
+    .with_showing(showing)
+    .with_late(own.move_late, owing);
     let worker = match speaks {
         Some(said) => {
             let (told, telling) = tokio::sync::watch::channel(None);

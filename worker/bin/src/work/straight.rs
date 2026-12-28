@@ -80,6 +80,34 @@ pub struct Run {
     pub len: u64,
 }
 
+impl From<Run> for crate::proto::Run {
+    fn from(run: Run) -> Self {
+        Self {
+            at: run.at,
+            len: run.len,
+            zeros: false,
+        }
+    }
+}
+
+/// What a move's rounds left to send.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Left {
+    pub runs: Vec<Run>,
+    /// Whether it comes after the machine runs, not before.
+    pub late: bool,
+}
+
+impl Left {
+    /// What the last sends before the machine runs, and what it only names.
+    pub fn split(self) -> (Vec<Run>, Vec<Run>) {
+        match self.late {
+            true => (Vec::new(), self.runs),
+            false => (self.runs, Vec::new()),
+        }
+    }
+}
+
 /// What comes after a round.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Next {
@@ -348,7 +376,7 @@ pub enum Piece {
 
 /// One unit read out of the machine's memory into a buffer of its own, which
 /// the unit's pieces then share without another copy.
-fn read(memory: &dyn PagesOut, unit: Run) -> anyhow::Result<bytes::Bytes> {
+pub fn read(memory: &dyn PagesOut, unit: Run) -> anyhow::Result<bytes::Bytes> {
     let mut buffer = bytes::BytesMut::zeroed(unit.len as usize);
     memory.read(unit.at, &mut buffer)?;
     Ok(buffer.freeze())
@@ -423,7 +451,21 @@ pub struct Takes {
     pub runs: bool,
     /// The last over several calls at once.
     pub parts: bool,
+    /// Pages that come after the machine runs.
+    pub late: bool,
 }
+
+/// What the last of a machine carries besides its pages.
+#[derive(Clone, Debug, Default)]
+pub struct Last {
+    pub state: Vec<u8>,
+    /// The pages the other worker asks for once the machine runs there.
+    pub late: Vec<Run>,
+}
+
+/// The most late runs one chunk of the last names, which keeps it well under
+/// what a message may be.
+const LATE_RUNS_A_CHUNK: usize = 1 << 15;
 
 /// What one chunk carries: a piece alone, at `at`, as data or as `zeros`; or,
 /// to a worker that takes them, several runs whose data lies in `data` one
@@ -998,7 +1040,7 @@ pub async fn send_last(
     memory: Arc<dyn PagesOut>,
     units: Vec<Run>,
     machine: &str,
-    state: Vec<u8>,
+    last: Last,
     takes: Takes,
     attempt: &str,
     again: u32,
@@ -1012,7 +1054,7 @@ pub async fn send_last(
     let next = Arc::new(AtomicUsize::new(0));
     let data = Arc::new(AtomicU64::new(0));
     let zeros = Arc::new(AtomicU64::new(0));
-    let mut state = Some(state);
+    let mut last = Some(last);
     let mut calls = tokio::task::JoinSet::new();
     let mut sending = tokio::task::JoinSet::new();
     let first_peer = peers
@@ -1026,14 +1068,15 @@ pub async fn send_last(
                 .await
                 .map(tonic::Response::into_inner)
         });
+        let Last { state, late } = match part {
+            0 => last.take().unwrap_or_default(),
+            _ => Last::default(),
+        };
         let first = crate::proto::LastChunk {
             machine: machine.to_owned(),
             attempt: attempt.to_owned(),
             again,
-            state: match part {
-                0 => state.take().unwrap_or_default(),
-                _ => Vec::new(),
-            },
+            state,
             part: u32::try_from(part)?,
             parts: match takes.parts {
                 true => u32::try_from(parts)?,
@@ -1051,6 +1094,13 @@ pub async fn send_last(
         sending.spawn(async move {
             let ended = || anyhow!("a call that carries the last of the machine ended early");
             chunks_out.send(first).await.map_err(|_| ended())?;
+            for named in late.chunks(LATE_RUNS_A_CHUNK) {
+                let chunk = crate::proto::LastChunk {
+                    late: named.iter().copied().map(Into::into).collect(),
+                    ..Default::default()
+                };
+                chunks_out.send(chunk).await.map_err(|_| ended())?;
+            }
             let mut packer = Packer::new(takes.runs);
             let mut carried = Vec::new();
             loop {

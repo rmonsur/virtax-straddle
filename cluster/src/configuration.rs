@@ -707,6 +707,12 @@ pub struct Own {
     /// Read at start.
     #[serde(default)]
     pub move_way: MoveWay,
+    /// Whether a move of a machine that writes faster than its rounds carry
+    /// switches at once and has the rest of its memory follow, instead of
+    /// slowing the machine down and being called off. Until the rest has
+    /// come, the machine needs both workers. Off unless given; read at start.
+    #[serde(default)]
+    pub move_late: bool,
     /// How a move's calls reach the worker the machine moves to: "each", a
     /// connection of its own for each call of a round and of the last, or
     /// "shared", every call on one connection; "each" unless given. Read at
