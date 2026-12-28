@@ -20,9 +20,11 @@ use crate::names::{MachineId, NodeName};
 mod laying;
 pub mod owing;
 mod pulling;
+mod restarted;
 pub mod rule;
 
 use pulling::{End, Pulled, Puller};
+pub use restarted::Unfinished;
 
 /// How often a worker that owes pages looks whether the machine is still
 /// where it moved to.
@@ -131,6 +133,9 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         if let (End::Lost(_), Some(coming)) = (&end, &ours) {
             coming.lose().await;
         }
+        if ours.is_some() {
+            self.finished(id);
+        }
         puller.all_came().await;
         let _ = self.wake.send(());
     }
@@ -140,6 +145,16 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         lock(&self.coming_late)
             .get(id)
             .map(|coming| coming.from.clone())
+    }
+
+    /// What is kept of machine `id` as it starts here with pages still to come.
+    pub(super) fn comes_unfinished(&self, id: &MachineId) -> Option<Unfinished> {
+        lock(&self.coming_late)
+            .get(id)
+            .map(|coming| Unfinished::Comes {
+                from: coming.from.clone(),
+                attempt: coming.attempt.clone(),
+            })
     }
 
     /// Asks for no more pages of machine `id`, whose vmm is about to end:
@@ -154,6 +169,16 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 }
 
 impl Coming {
+    fn whole(&self) -> Vec<Run> {
+        self.regions
+            .iter()
+            .map(|(_, at, size)| Run {
+                at: *at,
+                len: *size,
+            })
+            .collect()
+    }
+
     /// Makes `runs` late, and says which lie in the machine's regions.
     async fn mark(&self, runs: Vec<Run>) -> anyhow::Result<Vec<Run>> {
         let (pages, regions) = (Arc::clone(&self.pages), Arc::clone(&self.regions));

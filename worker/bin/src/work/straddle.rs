@@ -5,7 +5,7 @@
 //! second for a vmm before it takes the machine, and both make the machine's
 //! key from the cluster's node key, so that no key goes over the network.
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,30 +19,18 @@ use crate::proto as wire;
 use crate::state::Machine;
 use crate::vmm::{Orders, Processes};
 
+mod ports;
 mod shape;
 
+pub use ports::Ports;
 pub use shape::{Guest, Straddled};
 use shape::{Parts, fits, has_room, one_side};
 
 /// Names the machine's workers, with commas between them. The cluster may start
 /// a machine again on another worker than before, so both are named.
 pub const WITH: &str = "straddle.with";
-/// Where the second side listens for the first, one port for each machine.
-const PORTS: std::ops::Range<u16> = 7300..7400;
 const NONCE: usize = 16;
 const LENDING: Duration = Duration::from_secs(20);
-
-/// A port nothing listens on, looked for from a place that differs from one
-/// machine to the next.
-fn free_port(at: Ipv4Addr, from: u8) -> anyhow::Result<u16> {
-    let first = usize::from(from) % PORTS.len();
-    PORTS
-        .cycle()
-        .skip(first)
-        .take(PORTS.len())
-        .find(|port| TcpListener::bind((at, *port)).is_ok())
-        .with_context(|| format!("no port from {PORTS:?} is free at {at}"))
-}
 
 /// The first of the workers in `label` that is not `this` one.
 fn other_than(this: &NodeName, label: &str) -> anyhow::Result<NodeName> {
@@ -164,19 +152,29 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .cluster
             .straddle_guest()
             .context("this worker has no guest for two servers")?;
-        let port = free_port(at, asked.nonce[0])?;
+        let port = self.straddle_ports.take(at, asked.nonce[0])?;
         let taken = self.vmm_for_second(&id).await?;
         let mut orders = crate::vmm::connect(taken.socket()).await?;
         orders
-            .share(share(&id, Side::Second, format!("{at}:{port}"), parts, key))
+            .share(share(
+                &id,
+                Side::Second,
+                format!("{at}:{}", port.number()),
+                parts,
+                key,
+            ))
             .await
             .map_err(refused("run one side of the machine"))?;
         orders
             .take(one_side(&asked, &guest))
             .await
             .map_err(refused("take the machine"))?;
-        tokio::spawn(run_second(id, taken, orders));
-        Ok(port)
+        let number = port.number();
+        tokio::spawn(async move {
+            run_second(id, taken, orders).await;
+            drop(port);
+        });
+        Ok(number)
     }
 
     /// Apart from the vmms of this worker's own machines, which it looks

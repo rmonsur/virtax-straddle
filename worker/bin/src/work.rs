@@ -505,6 +505,9 @@ pub struct HeldMachine {
     /// neither knows from anything else by then.
     #[serde(default)]
     pub let_go: Vec<(VolumeName, LayerName)>,
+    /// Its move here or away, while pages of it are still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<late::Unfinished>,
 }
 
 /// The volumes of a held machine its storage server served. A held file of a
@@ -1255,6 +1258,8 @@ struct Shared<C, P> {
     showing: crate::peers::Showing,
     /// Whether a move ends with pages still to come rather than called off.
     move_late: bool,
+    /// The ports of the machines this worker runs the second side of.
+    straddle_ports: straddle::Ports,
     /// The pages this worker still owes of machines that moved.
     owing: late::owing::Owing,
     /// The machines that run here with pages still to come.
@@ -3158,6 +3163,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 library: None,
                 showing: crate::peers::Showing::default(),
                 move_late: false,
+                straddle_ports: straddle::Ports::default(),
                 owing: late::owing::Owing::default(),
                 coming_late: Mutex::default(),
                 vmm_telemetry: None,
@@ -3970,6 +3976,7 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
         for socket in sockets {
             self.take_in(socket).await;
         }
+        self.shared.go_on_unfinished();
         Ok(())
     }
 
@@ -10182,6 +10189,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 .map(|disk| disk.volume.clone())
                 .collect();
             entry.regions.extend(regions);
+            entry.unfinished = self.shared.comes_unfinished(id);
         }
         let began = Instant::now();
         // The taps made for it as it was expected here are its own already:
@@ -10586,6 +10594,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             None => alter::change_under_way(&running.has, running.phase, &found),
         }) {
             return Err(anyhow::Error::new(ChangeUnderWay(why)));
+        }
+        // Nor is a machine saved while its memory is not all here: it is once
+        // the last page has come.
+        if let Some(from) = self.shared.still_comes_from(id) {
+            return Err(anyhow::Error::new(ChangeUnderWay(format!(
+                "some of its memory is still to come from {from}"
+            ))));
         }
         // The disks this hold takes: a capture's, those its point names as
         // its vmm holds them, so that a disk plugged since the ask is not in

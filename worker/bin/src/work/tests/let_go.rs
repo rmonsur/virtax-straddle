@@ -307,6 +307,7 @@ async fn layers_kept_for_a_machine_placed_here_go_with_its_own_region_when_it_ha
     lock(&alone.worker.shared.held).0.insert(
         id.clone(),
         HeldMachine {
+            unfinished: None,
             regions: vec![running.clone()],
             taps: Vec::new(),
             volumes: Vec::new(),
@@ -453,6 +454,7 @@ async fn a_machine_kept_for_that_runs_here_and_stops_leaves_nothing_held() {
     lock(&alone.worker.shared.held).0.insert(
         id.clone(),
         HeldMachine {
+            unfinished: None,
             regions: vec![running],
             taps: Vec::new(),
             volumes: Vec::new(),

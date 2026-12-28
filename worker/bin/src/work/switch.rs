@@ -322,6 +322,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if let Some(entry) = lock(&self.held).0.get_mut(id) {
             entry.left = left;
         }
+        if self.shared.owing.all_came(&id.0).is_some() {
+            let attempt = self.attempt.clone();
+            self.shared
+                .note_unfinished(id, Some(super::late::Unfinished::Owed { attempt }));
+        }
         self.keep_held(durable::Keeping::InHeldStill);
         let ran = self.tell_run(id, to, at).await;
         let held = still.elapsed();
@@ -389,6 +394,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         self.drop_move_peer(id);
         if back {
             self.shared.owing.forgive(&id.0);
+            self.shared.note_unfinished(id, None);
             if let Some(running) = self.running.as_mut() {
                 running.phase = Phase::Paused;
             }
@@ -837,6 +843,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .unwrap_or_default();
         // It is sent whole now: nothing of it comes late.
         self.shared.owing.forgive(&id.0);
+        self.shared.note_unfinished(id, None);
         self.attempt = fresh(&id.0);
         self.again = 0;
         let mut peer = self

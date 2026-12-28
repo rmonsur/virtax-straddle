@@ -316,6 +316,7 @@ async fn giving_up_a_machine_returns_once_its_layers_are_given_up() {
     lock(&shared.held).0.insert(
         id.clone(),
         HeldMachine {
+            unfinished: None,
             regions: vec![HeldRegion {
                 name: region.clone(),
                 at: 0,

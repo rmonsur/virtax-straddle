@@ -53,6 +53,18 @@ pub trait LatePages: Send + Sync {
     fn awaited(&self, region: &RegionName, within: Duration) -> anyhow::Result<Option<Awaited>>;
 }
 
+/// Takes a memory to lay a coming machine's pages into it through a mapping.
+/// A module that knows late pages makes none in a sealed memory, which a vmm
+/// may run, so there the take is open.
+pub(super) fn take_to_lay(
+    memory: &module::MemoryName,
+) -> std::io::Result<Result<module::Memory, module::NoSuchMemory>> {
+    match module::known_abi()? {
+        Some(abi) if abi >= LATE_SINCE => module::Memory::take_open(memory),
+        _ => module::Memory::take(memory),
+    }
+}
+
 /// The late pages of the host module, from ABI 3 on.
 pub struct OfTheModule(module::Control);
 

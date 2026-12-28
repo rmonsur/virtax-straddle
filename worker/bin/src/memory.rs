@@ -770,7 +770,7 @@ impl Module {
             let mut mapped = self.mapped.lock().expect("the mappings are not poisoned");
             if !mapped.contains_key(memory) {
                 let name = module::MemoryName::try_from(memory)?;
-                let taken = module::Memory::take(&name)?
+                let taken = late::take_to_lay(&name)?
                     .map_err(|_| anyhow::anyhow!("no memory named {memory}"))?;
                 mapped.insert(
                     memory.to_owned(),
