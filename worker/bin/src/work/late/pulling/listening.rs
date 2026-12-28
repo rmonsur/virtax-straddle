@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
 use super::Puller;
-use super::rest::around;
+use super::rest::{Apart, around};
 
 /// How long the host module waits for something to be asked for.
 const LISTENS: Duration = Duration::from_millis(250);
@@ -38,16 +38,19 @@ impl Puller {
                 Ok(Some((runs, _))) if runs.is_empty() => {}
                 Ok(Some((runs, _))) => {
                     self.count(|pulled| pulled.waited += 1);
+                    // Before the pages are taken out of the rest, so that they
+                    // are always in one or the other.
+                    let apart = Apart::begins(&self.rest);
                     let runs = self.rest().waited_for(&runs);
                     if runs.is_empty() {
                         continue;
                     }
                     let (this, mut peer, told) = (self.clone(), peer.clone(), Instant::now());
                     fetching.spawn(async move {
+                        let _apart = apart;
                         if this.fetch(&mut peer, &runs).await.is_ok() {
                             this.count(|pulled| pulled.waits.push(told.elapsed()));
                         }
-                        this.rest().apart_ended();
                     });
                 }
                 Err(error) => {

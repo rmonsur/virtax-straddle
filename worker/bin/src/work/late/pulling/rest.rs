@@ -3,6 +3,7 @@
 //! Each page is handed out once.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::super::straight::{Run, units};
 
@@ -101,13 +102,7 @@ impl Rest {
             }
         }
         self.followed.truncate(MOST_FOLLOWED);
-        self.apart += usize::from(!wanted.is_empty());
         wanted
-    }
-
-    /// One of the calls for pages the machine waited for has ended.
-    pub fn apart_ended(&mut self) {
-        self.apart -= 1;
     }
 
     pub fn is_any_apart(&self) -> bool {
@@ -139,6 +134,23 @@ impl Rest {
             });
         }
         taken
+    }
+}
+
+/// A call under way for pages the machine waits for. It counts as one until it
+/// is dropped, however it ends: a task that is dropped half way too.
+pub struct Apart(Arc<Mutex<Rest>>);
+
+impl Apart {
+    pub fn begins(rest: &Arc<Mutex<Rest>>) -> Self {
+        rest.lock().unwrap_or_else(PoisonError::into_inner).apart += 1;
+        Self(Arc::clone(rest))
+    }
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).apart -= 1;
     }
 }
 

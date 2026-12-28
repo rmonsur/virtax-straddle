@@ -83,11 +83,22 @@ fn a_page_on_its_way_is_not_asked_for_again() {
     let mut rest = Rest::of(&[run(0, 2 * BATCH)]);
     rest.next();
     assert_eq!(rest.waited_for(&[run(0, AROUND)]), []);
-    assert!(!rest.is_any_apart());
     assert_eq!(rest.waited_for(&[run(BATCH, AROUND)]).len(), 1);
-    assert!(rest.is_any_apart());
-    rest.apart_ended();
-    assert!(!rest.is_any_apart());
+}
+
+#[tokio::test]
+async fn a_call_dropped_half_way_is_under_way_no_more() {
+    let rest = Arc::new(Mutex::new(Rest::default()));
+    let mut calls = tokio::task::JoinSet::new();
+    let apart = Apart::begins(&rest);
+    calls.spawn(async move {
+        let _apart = apart;
+        std::future::pending::<()>().await;
+    });
+    tokio::task::yield_now().await;
+    assert!(rest.lock().unwrap().is_any_apart());
+    calls.shutdown().await;
+    assert!(!rest.lock().unwrap().is_any_apart());
 }
 
 #[test]
