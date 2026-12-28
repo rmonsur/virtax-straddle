@@ -1,6 +1,7 @@
 const kernel = @import("kernel.zig");
 const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
+const Late = @import("Late.zig");
 const Region = @import("Region.zig");
 
 const E = kernel.E;
@@ -63,6 +64,7 @@ pub fn pages(region: *Region, first: u64, count: u64, buffer: u64, written: *u64
                 break;
             }
             region.markWritten(index + laid);
+            Late.forget(region, index + laid);
         }
         if (laid != 0) region.zap(index, laid);
         kernel.lock.releaseBucket(region.table, bucket);

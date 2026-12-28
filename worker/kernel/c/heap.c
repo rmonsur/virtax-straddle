@@ -34,6 +34,11 @@ int virtax_copy_to_user(u64 to, const void *from, size_t size)
 	return copy_to_user((void __user *)(uintptr_t)to, from, size) ? -EFAULT : 0;
 }
 
+int virtax_copy_from_user(void *to, u64 from, size_t size)
+{
+	return copy_from_user(to, (const void __user *)(uintptr_t)from, size) ? -EFAULT : 0;
+}
+
 #ifdef VIRTAX_TEST_HOOKS
 /*
  * For the module's tests: the next so many listings of a layer's runs find

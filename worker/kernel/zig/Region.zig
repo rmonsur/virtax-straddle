@@ -4,6 +4,7 @@ const kernel = @import("kernel.zig");
 const list = @import("list.zig");
 const names = @import("names.zig");
 const Chain = @import("Chain.zig");
+const Late = @import("Late.zig");
 const Layer = @import("Layer.zig");
 const Memory = @import("Memory.zig");
 
@@ -27,6 +28,9 @@ listing: u32,
 /// lock, so that a map, under that lock too, never makes the region part of a
 /// memory while one of them lays.
 writing: u32,
+/// Its pages that are still on their way, once it had any: kept until the
+/// region goes, since a fault may look at it.
+late: ?*Late,
 at: u64,
 next: ?*Region,
 sibling: ?*Region,
@@ -78,6 +82,7 @@ pub fn create(under: []const *Layer, name: abi.Name, pages: u64) error{OutOfMemo
         .pins = 0,
         .listing = 0,
         .writing = 0,
+        .late = null,
         .at = 0,
         .next = all,
         .sibling = null,
@@ -94,6 +99,7 @@ pub fn destroy(region: *Region) void {
         layer.putLater();
     }
     own.unlistLater();
+    if (Late.of(region)) |late| late.free();
     kernel.heap.free(chain);
     kernel.lock.freeBuckets(region.table);
     kernel.heap.free(region.written);

@@ -9,7 +9,7 @@ use crate::abi::{self, Plain};
 use crate::failures::{
     CreateFailure, Error, ExportFailure, ForgetFailure, FreezeFailure, LayerExists, LayerInUse,
     LayerIncomplete, MergeFailure, NoRoom, NoSuchLayer, NoSuchRegion, NotShared, NotTogether,
-    RegionInUse, RemoveFailure, Unencodable, WriteFailure, unknown,
+    PagesLate, RegionInUse, RemoveFailure, Unencodable, WriteFailure, unknown,
 };
 use crate::names::{MemoryLayerName, MemoryName, RegionName, decoded};
 use crate::pages::{Pages, counted, listed};
@@ -40,6 +40,10 @@ pub struct Told {
 }
 
 impl Control {
+    pub(crate) fn descriptor(&self) -> &File {
+        &self.0
+    }
+
     pub fn open() -> io::Result<Self> {
         Self::open_at(Path::new(CONTROL))
     }
@@ -157,6 +161,9 @@ impl Control {
             })),
             abi::LAYER_EXISTS => Err(FreezeFailure::LayerExists(LayerExists {
                 layer: own.clone(),
+            })),
+            abi::PAGES_LATE => Err(FreezeFailure::PagesLate(PagesLate {
+                region: region.clone(),
             })),
             other => return Err(unknown(other)),
         })

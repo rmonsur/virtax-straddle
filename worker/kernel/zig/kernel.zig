@@ -32,6 +32,8 @@ pub const heap = struct {
     extern fn virtax_copy_to_user(to: u64, from: *const anyopaque, size: usize) c_int;
     pub const free = virtax_free;
     pub const copyToUser = virtax_copy_to_user;
+    extern fn virtax_copy_from_user(to: *anyopaque, from: u64, size: usize) c_int;
+    pub const copyFromUser = virtax_copy_from_user;
 
     pub fn make(comptime T: type) ?*T {
         return @ptrCast(@alignCast(virtax_alloc(@sizeOf(T)) orelse return null));
@@ -49,6 +51,15 @@ pub const heap = struct {
 extern fn virtax_nap() void;
 /// Sleeps a millisecond or so.
 pub const nap = virtax_nap;
+
+pub const late = struct {
+    extern fn virtax_late_wait(word: *u64, bit: u64, lost: *u32) void;
+    extern fn virtax_late_wake(var_: *u64) void;
+    extern fn virtax_late_wait_asked(count: *u64, ms: u32) void;
+    pub const wait = virtax_late_wait;
+    pub const wake = virtax_late_wake;
+    pub const waitAsked = virtax_late_wait_asked;
+};
 
 pub const lock = struct {
     extern fn virtax_lock() void;

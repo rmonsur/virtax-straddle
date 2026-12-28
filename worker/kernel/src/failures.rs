@@ -91,6 +91,8 @@ pub enum FreezeFailure {
     #[error(transparent)]
     NoSuchRegion(NoSuchRegion),
     #[error(transparent)]
+    PagesLate(PagesLate),
+    #[error(transparent)]
     LayerExists(LayerExists),
 }
 
@@ -126,6 +128,36 @@ pub enum WriteFailure {
     NoSuchRegion(NoSuchRegion),
     #[error(transparent)]
     RegionInUse(RegionInUse),
+    #[error(transparent)]
+    NoRoom(NoRoom),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("some of the region's pages have not come from the worker its machine moved from")]
+pub struct PagesLate {
+    pub region: RegionName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the region's pages that had not come were given up as lost")]
+pub struct PagesLost {
+    pub region: RegionName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LateFailure {
+    #[error(transparent)]
+    NoSuchRegion(NoSuchRegion),
+    #[error(transparent)]
+    RegionInUse(RegionInUse),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ArriveFailure {
+    #[error(transparent)]
+    NoSuchRegion(NoSuchRegion),
+    #[error(transparent)]
+    Lost(PagesLost),
     #[error(transparent)]
     NoRoom(NoRoom),
 }

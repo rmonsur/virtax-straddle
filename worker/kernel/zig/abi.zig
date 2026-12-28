@@ -2,7 +2,7 @@ pub const name_size = 64;
 pub const path_size = 4096;
 pub const most_layers = 64;
 /// The number of this ABI, as abi.h and src/abi.rs say it.
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 
 pub const Name = [name_size]u8;
 pub const Path = [path_size]u8;
@@ -19,6 +19,8 @@ pub const Failure = enum(u32) {
     layer_incomplete = 8,
     not_together = 9,
     no_room = 10,
+    pages_late = 11,
+    pages_lost = 12,
 };
 
 pub const Is = enum(u32) {
@@ -114,6 +116,32 @@ pub const Write = extern struct {
     written: u64,
     failure: Failure,
     reserved: u32,
+};
+
+/// Pages of a region that are still on their way (`marked`), or that never
+/// come (`lost`, which takes no runs).
+pub const Late = extern struct {
+    region: Name,
+    runs: u64,
+    count: u64,
+    is: LateIs,
+    failure: Failure,
+};
+
+pub const LateIs = enum(u32) {
+    marked = 0,
+    lost = 1,
+    _,
+};
+
+pub const Awaited = extern struct {
+    region: Name,
+    runs: u64,
+    capacity: u64,
+    count: u64,
+    left: u64,
+    wait_ms: u32,
+    failure: Failure,
 };
 
 pub const Written = extern struct {
@@ -241,6 +269,9 @@ pub const control = struct {
     pub const read = readWrite(14, Read);
     pub const write = readWrite(15, Write);
     pub const regions = readWrite(16, Regions);
+    pub const late = readWrite(17, Late);
+    pub const arrive = readWrite(18, Write);
+    pub const awaited = readWrite(19, Awaited);
 };
 
 pub const memory = struct {
@@ -255,7 +286,7 @@ pub const storage = struct {
 };
 
 comptime {
-    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Open, Runs, Take }) |T| {
+    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Open, Runs, Take, Late, Awaited }) |T| {
         if (@sizeOf(T) >= 1 << 14) @compileError("an ioctl argument must stay under 16 KiB");
     }
 }

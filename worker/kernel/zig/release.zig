@@ -1,6 +1,7 @@
 const kernel = @import("kernel.zig");
 const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
+const Late = @import("Late.zig");
 const Memory = @import("Memory.zig");
 const Region = @import("Region.zig");
 
@@ -20,6 +21,7 @@ fn releaseGroup(region: *Region, from: u64, to: u64) u64 {
     while (index < to) : (index += 1) {
         const away = kernel.store.slot(own.store, index) != 0;
         const page = kernel.store.take(own.store, index);
+        Late.forget(region, index);
         if (page == null and !away) {
             if (run_length != 0) region.zap(run_from, run_length);
             run_length = 0;

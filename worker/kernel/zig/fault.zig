@@ -1,6 +1,7 @@
 const kernel = @import("kernel.zig");
 const Away = @import("Away.zig");
 const Chain = @import("Chain.zig");
+const Late = @import("Late.zig");
 const Layer = @import("Layer.zig");
 const Memory = @import("Memory.zig");
 const Region = @import("Region.zig");
@@ -102,7 +103,7 @@ fn around(memory: *Memory, region: *Region, offset: u64, index: u64, fault: *ker
         if (at == index) continue;
         const near = offset - index + at;
         var located: u64 = 0;
-        if (memory.locate(near, &located) != region or located != at) continue;
+        if (memory.locate(near, &located) != region or located != at or Late.isLate(region, at)) continue;
         const page = resident(chain, at) orelse continue;
         _ = kernel.page.insertNear(fault, @as(i64, @intCast(at)) - @as(i64, @intCast(index)), page);
     }
@@ -141,6 +142,9 @@ export fn virtax_fault(memory: *Memory, offset: u64, fault: *kernel.VmFault, wri
             }
             kernel.lock.holdBucket(region.table, bucket);
         }
+    }
+    if (Late.of(region)) |late| {
+        if (late.has(index)) return late.waited(region, index, fault, current);
     }
     defer kernel.lock.releaseBucket(region.table, bucket);
     const brought = bringing(region, index);

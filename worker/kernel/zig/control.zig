@@ -9,7 +9,9 @@ const runs = @import("runs.zig");
 const written = @import("written.zig");
 const read = @import("read.zig");
 const write = @import("write.zig");
+const Late = @import("Late.zig");
 const Layer = @import("Layer.zig");
+const coming = @import("coming.zig");
 const Memory = @import("Memory.zig");
 const Region = @import("Region.zig");
 
@@ -99,6 +101,7 @@ fn freezeRegion(argument: *abi.Freeze) c_int {
     if (!names.isValid(&argument.own)) return -E.INVAL;
     const region = Region.find(&argument.region.name) orelse return failed(argument, .no_such_region);
     if (Layer.find(&argument.own) != null) return failed(argument, .layer_exists);
+    if (Late.remaining(region) != 0) return failed(argument, .pages_late);
     freeze.region(region, argument.own) catch |failure| return switch (failure) {
         error.TooDeep => -E.NOSPC,
         error.OutOfMemory => -E.NOMEM,
@@ -283,6 +286,10 @@ fn readPages(argument: *abi.Read) c_int {
         kernel.lock.release();
         return failed(argument, .no_such_region);
     };
+    if (Late.remaining(region) != 0) {
+        kernel.lock.release();
+        return failed(argument, .pages_late);
+    }
     region.pin();
     kernel.lock.release();
     defer region.unpin();
@@ -331,6 +338,9 @@ export fn virtax_control_ioctl(command: u32, argument: [*]u8) callconv(.c) c_int
     if (command == abi.control.written) return writtenPages(@ptrCast(@alignCast(argument)));
     if (command == abi.control.holds) return holdsLayer(@ptrCast(@alignCast(argument)));
     if (command == abi.control.regions) return listRegions(@ptrCast(@alignCast(argument)));
+    if (command == abi.control.late) return coming.late(@ptrCast(@alignCast(argument)));
+    if (command == abi.control.arrive) return coming.arrive(@ptrCast(@alignCast(argument)));
+    if (command == abi.control.awaited) return coming.awaited(@ptrCast(@alignCast(argument)));
     if (command == abi.control.merge) return @call(.never_inline, mergeBroughtBack, .{argument});
     return @call(.never_inline, locked, .{ command, argument });
 }

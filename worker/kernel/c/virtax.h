@@ -99,6 +99,10 @@ void virtax_parallel(void (*run)(void *context, u32 part, u32 parts), void *cont
 void *virtax_alloc(size_t size);
 void virtax_free(void *pointer);
 int virtax_copy_to_user(u64 to, const void *from, size_t size);
+int virtax_copy_from_user(void *to, u64 from, size_t size);
+void virtax_late_wait(u64 *word, u64 bit, u32 *lost);
+void virtax_late_wake(u64 *var);
+void virtax_late_wait_asked(u64 *count, u32 ms);
 void virtax_lock(void);
 void virtax_unlock(void);
 struct mutex *virtax_buckets_new(u32 count);
