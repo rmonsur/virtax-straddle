@@ -48,6 +48,12 @@ impl Control {
         self.is_late(region, &[], abi::LATE_LOST)
     }
 
+    /// The pages something waits for now are all told by [`Control::awaited`]
+    /// again: whoever they were told to is gone, and with it what it asked for.
+    pub fn tell_again(&self, region: &RegionName) -> io::Result<Result<(), LateFailure>> {
+        self.is_late(region, &[], abi::LATE_UNTOLD)
+    }
+
     fn is_late(
         &self,
         region: &RegionName,

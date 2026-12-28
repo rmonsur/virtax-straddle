@@ -131,6 +131,8 @@ pub const Late = extern struct {
 pub const LateIs = enum(u32) {
     marked = 0,
     lost = 1,
+    /// What waits is told anew, to a worker that started again.
+    untold = 2,
     _,
 };
 

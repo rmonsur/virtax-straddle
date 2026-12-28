@@ -381,6 +381,42 @@ fn came(page: u64) -> u8 {
     (page % 200) as u8 + 0x20
 }
 
+/// A worker that starts again was told by nobody what the one before it was.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_page_waited_for_is_told_again_when_asked_until_it_comes() {
+    let control = crate::common::open().unwrap();
+    let name = format!("late-again-{}", std::process::id());
+    let region = received(&control, &name);
+    control
+        .late(&region.name, &runs(&[(0, 8)]))
+        .unwrap()
+        .unwrap();
+    let vmm = taken(&name);
+    let address = vmm.address();
+    let nothing_more = || {
+        let awaited = control.awaited(&region.name, Duration::ZERO);
+        awaited.unwrap().unwrap().runs.is_empty()
+    };
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| address.read(3));
+        let first = asked(&control, &region, 1);
+        let told_once = nothing_more();
+        control.tell_again(&region.name).unwrap().unwrap();
+        let again = asked(&control, &region, 1);
+        control
+            .arrive_zeros(&region.name, runs(&[(0, 8)])[0])
+            .unwrap()
+            .unwrap();
+        assert_eq!((first, told_once), (vec![(3, 1)], true));
+        assert_eq!(again, [(3, 1)]);
+        assert_eq!(reader.join().unwrap(), 0);
+    });
+    control.tell_again(&region.name).unwrap().unwrap();
+    assert!(nothing_more(), "a page that came is waited for no more");
+    removed(&control, vec![(region, vmm)]);
+}
+
 /// More runs than the module copies from its caller at once, and a last part
 /// that is neither whole nor small.
 #[test]

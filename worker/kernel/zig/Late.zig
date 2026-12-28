@@ -274,6 +274,22 @@ pub fn told(late: *Late, into: []abi.Pages) u64 {
     return count;
 }
 
+/// Has `told` tell every page that something waits for, those it told already
+/// too: the worker it told them to has started again.
+pub fn tellAgain(late: *Late, region: *const Region) void {
+    var word: u64 = 0;
+    while (word < late.words) : (word += 1) {
+        if (@atomicLoad(u64, &late.asked[word], .monotonic) == 0) continue;
+        const bucket = Region.bucketOfWord(word);
+        kernel.lock.holdBucket(region.table, bucket);
+        const bits = @atomicLoad(u64, &late.asked[word], .monotonic) & @atomicLoad(u64, &late.pages[word], .acquire);
+        const was = @atomicRmw(u64, &late.untold[word], .Or, bits, .acq_rel);
+        _ = @atomicRmw(u64, &late.waiting, .Add, countOf(bits & ~was), .acq_rel);
+        kernel.lock.releaseBucket(region.table, bucket);
+    }
+    kernel.late.wake(&late.waiting);
+}
+
 /// Waits at most `ms` until a page is asked for that `told` has not told.
 pub fn waitAsked(late: *Late, ms: u32) void {
     kernel.late.waitAsked(&late.waiting, ms);

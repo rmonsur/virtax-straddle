@@ -42,6 +42,10 @@ pub trait LatePages: Send + Sync {
     /// Gives up the pages of `region` still late: whoever touches one faults.
     fn lost(&self, region: &RegionName) -> anyhow::Result<()>;
 
+    /// What waits for pages of `region` is told anew by [`LatePages::awaited`],
+    /// though the worker before this one was told.
+    fn tell_again(&self, region: &RegionName) -> anyhow::Result<()>;
+
     /// Lays `bytes` at `from`, at the pages still late and at no other.
     fn arrive(&self, region: &RegionName, from: u64, bytes: &[u8]) -> Result<(), NotLaid>;
 
@@ -109,6 +113,13 @@ impl LatePages for OfTheModule {
         match self.0.lost(&region_name(region)?)? {
             Ok(()) | Err(module::LateFailure::NoSuchRegion(_)) => Ok(()),
             Err(failure) => anyhow::bail!("the pages of {region} are not given up: {failure}"),
+        }
+    }
+
+    fn tell_again(&self, region: &RegionName) -> anyhow::Result<()> {
+        match self.0.tell_again(&region_name(region)?)? {
+            Ok(()) | Err(module::LateFailure::NoSuchRegion(_)) => Ok(()),
+            Err(failure) => anyhow::bail!("what waits for {region} is not told anew: {failure}"),
         }
     }
 

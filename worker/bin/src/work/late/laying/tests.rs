@@ -30,6 +30,10 @@ impl LatePages for TakesAtMost {
         Ok(())
     }
 
+    fn tell_again(&self, _: &RegionName) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn arrive(&self, _: &RegionName, _: u64, _: &[u8]) -> Result<(), NotLaid> {
         Ok(())
     }

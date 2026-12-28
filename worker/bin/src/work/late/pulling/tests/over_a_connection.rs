@@ -71,6 +71,10 @@ impl LatePages for Here {
         Ok(())
     }
 
+    fn tell_again(&self, _: &RegionName) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     fn arrive(&self, region: &RegionName, from: u64, bytes: &[u8]) -> Result<(), NotLaid> {
         self.came(
             region,
@@ -172,6 +176,7 @@ fn bench() -> Bench {
         regions: Arc::new(regions),
         stop: CancellationToken::new(),
         pulled: Arc::default(),
+        rest: Arc::default(),
     };
     Bench {
         _directory: directory,

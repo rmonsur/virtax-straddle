@@ -23,7 +23,7 @@ mod pulling;
 mod restarted;
 pub mod rule;
 
-use pulling::{End, Pulled, Puller};
+use pulling::{End, Pulled, Puller, Rest};
 pub use restarted::Unfinished;
 
 /// How often a worker that owes pages looks whether the machine is still
@@ -90,6 +90,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             regions: Arc::clone(&coming.regions),
             stop: coming.stop.clone(),
             pulled: Arc::new(Mutex::new(Pulled::default())),
+            rest: Arc::new(Mutex::new(Rest::default())),
         };
         if let Some(before) = lock(&self.coming_late).insert(id.clone(), coming) {
             before.stop.cancel();
@@ -109,7 +110,8 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 bytes = pulled.bytes,
                 took_ms = took.as_millis(),
                 mb_per_s = format!("{:.0}", pulled.bytes as f64 / took.as_secs_f64() / 1e6),
-                waited_for = pulled.waits.len(),
+                waited_for = pulled.waited,
+                asked_apart = pulled.waits.len(),
                 wait_us_median = pulled.wait(0.5).as_micros(),
                 wait_us_99 = pulled.wait(0.99).as_micros(),
                 wait_us_most = pulled.wait(1.0).as_micros(),

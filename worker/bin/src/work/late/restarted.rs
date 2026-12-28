@@ -84,6 +84,11 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             regions: Arc::new(regions),
             stop: CancellationToken::new(),
         };
+        for (region, _, _) in coming.regions.iter() {
+            if let Err(error) = coming.pages.tell_again(region) {
+                tracing::warn!(%id, %region, "what the machine waits for comes only with the rest: {error:#}");
+            }
+        }
         let whole = coming.whole();
         self.pull(id, coming, whole);
     }

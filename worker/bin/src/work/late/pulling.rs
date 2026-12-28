@@ -1,9 +1,8 @@
 //! The worker a machine moved to before all of its memory came: it asks the
 //! other worker for the rest, the pages the machine waits for first.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use tokio::task::JoinSet;
@@ -16,21 +15,19 @@ use crate::memory::late::{LatePages, NotLaid};
 use crate::peers::Client;
 use crate::proto::{LateRequest, PageChunk};
 
+mod listening;
+mod rest;
+
+pub use rest::Rest;
+
 const PAGE: u64 = 4096;
-/// What one call for the rest carries, and how many run at once: together
-/// they keep a fast connection busy, and leave little ahead of a page the
-/// machine waits for on a slow one.
-const BATCH: u64 = 1 << 20;
+/// How many calls for the rest run at once.
 const BATCHES_AT_ONCE: usize = 4;
-/// The most runs of one call, scattered pages among them.
-const BATCH_RUNS: usize = 256;
-/// Asked for around a page the machine waits for: it likely wants those next.
-const AROUND: u64 = 64 << 10;
-/// How long the host module waits for something to be asked for.
-const LISTENS: Duration = Duration::from_millis(250);
 /// How long the other worker may take for each chunk before it is asked
 /// again on another connection.
 const ANSWERS: Duration = Duration::from_secs(5);
+/// How often it is looked whether the last calls for waited pages ended.
+const SETTLES: Duration = Duration::from_millis(5);
 const FIRST_GAP: Duration = Duration::from_millis(50);
 const LONGEST_GAP: Duration = Duration::from_secs(2);
 /// How often the other worker is told that every page came before it is left
@@ -51,7 +48,10 @@ pub enum End {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Pulled {
     pub bytes: u64,
-    /// How long each page the machine waited for took, from being told of it.
+    /// How often the machine was told to wait for pages.
+    pub waited: u64,
+    /// How long pages asked for because the machine waited took to come. A
+    /// page it waits for that was on its way already is not among them.
     pub waits: Vec<Duration>,
     /// The calls that failed and were made again.
     pub again: u64,
@@ -82,6 +82,7 @@ pub struct Puller {
     pub regions: Arc<Vec<Placed>>,
     pub stop: CancellationToken,
     pub pulled: Arc<Mutex<Pulled>>,
+    pub rest: Arc<Mutex<Rest>>,
 }
 
 enum Failed {
@@ -101,17 +102,20 @@ impl From<NotLaid> for Failed {
 impl Puller {
     /// Asks for `runs` until every page of the machine came.
     pub async fn pull(&self, runs: &[Run]) -> End {
+        self.rest().again(runs);
         let mut listening = self.listen();
-        let mut runs = runs.to_vec();
         let end = loop {
-            if let Some(end) = self.pull_rest(&runs).await {
+            if let Some(end) = self.pull_rest().await {
                 break end;
+            }
+            while self.rest().is_any_apart() && !self.stop.is_cancelled() {
+                tokio::time::sleep(SETTLES).await;
             }
             match self.left().await {
                 Ok(Some(0)) => break End::AllCame,
                 Ok(Some(left)) => {
                     tracing::warn!(machine = %self.machine, left, "pages are still to come after all were asked for: all of the memory is asked for");
-                    runs = self.whole();
+                    self.rest().again(&self.whole());
                 }
                 Ok(None) => break End::Over,
                 Err(error) => {
@@ -158,6 +162,10 @@ impl Puller {
             .collect()
     }
 
+    fn rest(&self) -> MutexGuard<'_, Rest> {
+        self.rest.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn count(&self, change: impl FnOnce(&mut Pulled)) {
         change(&mut self.pulled.lock().unwrap_or_else(PoisonError::into_inner));
     }
@@ -178,20 +186,16 @@ impl Puller {
         .await
     }
 
-    /// Asks for all of `runs`, a few batches at a time. Says why it ended when
-    /// that was before the last.
-    async fn pull_rest(&self, runs: &[Run]) -> Option<End> {
-        let queue = Arc::new(Mutex::new(batches(runs)));
+    /// Asks for all of the rest, a few batches at a time. Says why it ended
+    /// when that was before the last.
+    async fn pull_rest(&self) -> Option<End> {
         let mut calls = JoinSet::new();
         for _ in 0..BATCHES_AT_ONCE {
-            let (this, queue) = (self.clone(), Arc::clone(&queue));
+            let this = self.clone();
             calls.spawn(async move {
                 let mut peer = None;
                 loop {
-                    let next = queue
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .pop_front();
+                    let next = this.rest().next();
                     let Some(batch) = next else {
                         return None;
                     };
@@ -211,48 +215,6 @@ impl Puller {
             }
         }
         None
-    }
-
-    /// Asks for the pages the machine waits for as the host module tells
-    /// them, on a connection apart from the rest.
-    fn listen(&self) -> JoinSet<()> {
-        let mut listening = JoinSet::new();
-        for index in 0..self.regions.len() {
-            let this = self.clone();
-            listening.spawn(async move { this.listen_to(index).await });
-        }
-        listening
-    }
-
-    async fn listen_to(&self, index: usize) {
-        let peer = (self.reach)();
-        let mut fetching = JoinSet::new();
-        while !self.stop.is_cancelled() {
-            let this = self.clone();
-            let told = super::super::blocking(move || {
-                let (region, at, size) = &this.regions[index];
-                let awaited = this.pages.awaited(region, LISTENS)?;
-                anyhow::Ok(awaited.map(|awaited| (around(&awaited.runs, *at, *size), awaited.left)))
-            })
-            .await;
-            match told {
-                Ok(Some((_, 0)) | None) => return,
-                Ok(Some((runs, _))) if runs.is_empty() => {}
-                Ok(Some((runs, _))) => {
-                    let (this, mut peer, told) = (self.clone(), peer.clone(), Instant::now());
-                    fetching.spawn(async move {
-                        if this.fetch(&mut peer, &runs).await.is_ok() {
-                            this.count(|pulled| pulled.waits.push(told.elapsed()));
-                        }
-                    });
-                }
-                Err(error) => {
-                    tracing::warn!(machine = %self.machine, "the host module does not say what the machine waits for: {error:#}");
-                    tokio::time::sleep(LISTENS).await;
-                }
-            }
-            while fetching.try_join_next().is_some() {}
-        }
     }
 
     /// Has `runs` come, asking again for as long as it takes.
@@ -329,50 +291,6 @@ async fn in_time<T>(answer: impl Future<Output = Result<T, tonic::Status>>) -> R
                 .expect_err("an error stays one"),
         )),
     }
-}
-
-/// `runs` in calls of at most [`BATCH`] bytes and [`BATCH_RUNS`] runs.
-fn batches(runs: &[Run]) -> VecDeque<Vec<Run>> {
-    let mut batches = VecDeque::new();
-    let mut batch: Vec<Run> = Vec::new();
-    let mut bytes = 0;
-    for run in super::super::straight::units(runs) {
-        let mut done = 0;
-        while done < run.len {
-            let len = (run.len - done).min(BATCH - bytes);
-            batch.push(Run {
-                at: run.at + done,
-                len,
-            });
-            done += len;
-            bytes += len;
-            if bytes == BATCH || batch.len() == BATCH_RUNS {
-                batches.push_back(std::mem::take(&mut batch));
-                bytes = 0;
-            }
-        }
-    }
-    if !batch.is_empty() {
-        batches.push_back(batch);
-    }
-    batches
-}
-
-/// What is asked for when something waits for `runs` of a region that starts
-/// at `at` of the machine's memory: the pages around each, once.
-fn around(runs: &[(u64, u64)], at: u64, size: u64) -> Vec<Run> {
-    let wide: Vec<Run> = runs
-        .iter()
-        .map(|(from, len)| {
-            let start = from / AROUND * AROUND;
-            let end = (from + len).next_multiple_of(AROUND).min(size);
-            Run {
-                at: at + start,
-                len: end.saturating_sub(start).next_multiple_of(PAGE),
-            }
-        })
-        .collect();
-    super::super::straight::units(&wide)
 }
 
 #[cfg(test)]

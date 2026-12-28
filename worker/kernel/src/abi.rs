@@ -24,6 +24,7 @@ pub const PAGES_LOST: u32 = 12;
 /// What a [`Late`] says of its runs.
 pub const LATE_MARKED: u32 = 0;
 pub const LATE_LOST: u32 = 1;
+pub const LATE_UNTOLD: u32 = 2;
 
 pub const PROVIDED: u32 = 0;
 pub const SHARED: u32 = 1;

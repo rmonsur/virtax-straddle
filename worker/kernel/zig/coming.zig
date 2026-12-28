@@ -18,20 +18,20 @@ fn failed(argument: anytype, failure: abi.Failure) c_int {
     return 0;
 }
 
-/// Makes the runs late, or says that those still late never come. Pages are
-/// made late only while no vmm runs the machine, as write() lays them.
+/// Makes the runs late, or says that those still late never come, or has what
+/// waits told anew. Pages are made late only while no vmm runs the machine, as write() lays them.
 pub fn late(argument: *abi.Late) c_int {
     kernel.lock.hold();
     const region = Region.find(&argument.region) orelse {
         kernel.lock.release();
         return failed(argument, .no_such_region);
     };
-    if (argument.is == .lost) {
+    if (argument.is == .lost or argument.is == .untold) {
         const pages = Late.of(region);
         region.pin();
         kernel.lock.release();
         defer region.unpin();
-        if (pages) |found| found.lose();
+        if (pages) |found| if (argument.is == .lost) found.lose() else found.tellAgain(region);
         return failed(argument, .none);
     }
     const laying = region.memory;
