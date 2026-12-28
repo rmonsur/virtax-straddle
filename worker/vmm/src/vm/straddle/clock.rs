@@ -14,10 +14,9 @@ use std::time::Duration;
 use anyhow::Context;
 use kvm_bindings::{KVM_VCPU_TSC_CTRL, KVM_VCPU_TSC_OFFSET, kvm_device_attr};
 use kvm_ioctls::VcpuFd;
-use straddle::aside::Aside;
+use straddle::aside::Question;
 use straddle::clock::{Asked, Offset, tick_alike};
 
-use super::far::ask;
 use super::{Shared, spawn};
 use crate::vm::bus::lock;
 use crate::vm::vcpu::kick_thread;
@@ -87,9 +86,7 @@ static FOLLOWING: Mutex<Option<Following>> = Mutex::new(None);
 
 fn time_there(engine: &Shared) -> anyhow::Result<Asked> {
     let asked = here();
-    let Aside::Time(there) = ask(engine, Aside::WhatTime)? else {
-        anyhow::bail!("the first server did not tell the time");
-    };
+    let there = engine.ask(Question::Time)?;
     Ok(Asked {
         asked,
         there,
@@ -107,9 +104,7 @@ fn offset_there(engine: &Shared, asks: usize) -> anyhow::Result<Offset> {
 /// Gives the processor, on its own thread, the first server's time, and goes
 /// on comparing: two servers' counters never tick quite alike.
 pub fn follow(engine: &Shared, vcpu: &VcpuFd) -> anyhow::Result<()> {
-    let Aside::Rate(there) = ask(engine, Aside::WhatRate)? else {
-        anyhow::bail!("the first server did not tell how fast its clock ticks");
-    };
+    let there = engine.ask(Question::Rate)?;
     let khz = u64::from(vcpu.get_tsc_khz()?);
     anyhow::ensure!(
         tick_alike(there, khz),

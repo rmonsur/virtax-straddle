@@ -1,15 +1,14 @@
 //! Which processor runs where, and how the second server's one starts.
 
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use kvm_bindings::{CpuId, KVM_MP_STATE_RUNNABLE, kvm_mp_state};
 use kvm_ioctls::{VcpuFd, VmFd};
-use straddle::aside::{Aside, DeviceAccess, Space};
+use straddle::aside::{Aside, DeviceAccess, Question, Space};
 use straddle::engine::Server;
 
 use super::doors::interrupt;
-use super::far::answers_from;
 use super::{Shared, clock, shared, side, spawn};
 use crate::vm::bus::{Bus, lock, read_le, write_le};
 use crate::vm::vcpu::{Buses, Vcpu};
@@ -81,8 +80,7 @@ fn apart(mut cpuid: CpuId) -> CpuId {
 
 /// Starts hearing the other server, just before the processors run.
 pub fn run(vm: &Arc<VmFd>, vcpus: &[VcpuFd], buses: &Arc<Buses>) -> anyhow::Result<()> {
-    let Some(server) = side() else { return Ok(()) };
-    if vcpus.len() == 1 {
+    if side().is_none() || vcpus.len() == 1 {
         return Ok(());
     }
     let engine = shared()?;
@@ -90,15 +88,11 @@ pub fn run(vm: &Arc<VmFd>, vcpus: &[VcpuFd], buses: &Arc<Buses>) -> anyhow::Resu
         offset: clock::offset(&vcpus[FIRST])?,
         khz: u64::from(vcpus[FIRST].get_tsc_khz()?),
     };
-    let (answers, answered) = mpsc::channel();
-    if server == Server::Second {
-        answers_from(answered)?;
-    }
     let (vm, buses) = (vm.clone(), buses.clone());
     spawn("asides", move || {
         // An end of the connection is told by who watches it.
         while let Ok(aside) = engine.next_aside() {
-            if let Err(error) = heard(aside, &engine, &vm, &buses, first, &answers) {
+            if let Err(error) = heard(aside, &engine, &vm, &buses, first) {
                 tracing::error!(?aside, "not done for the other server: {error:#}");
             }
         }
@@ -112,7 +106,6 @@ fn heard(
     vm: &VmFd,
     buses: &Buses,
     first: Clock,
-    answers: &mpsc::Sender<Aside>,
 ) -> anyhow::Result<()> {
     match aside {
         Aside::Interrupt { processor, vector } => interrupt(vm, processor, vector)?,
@@ -120,16 +113,14 @@ fn heard(
             *lock(&STARTED.0) = Some(at);
             STARTED.1.notify_all();
         }
-        Aside::Access(access) => engine.tell(Aside::Answer(reach(
-            match access.space {
-                Space::Ports => &buses.ports,
-                Space::Memory => &buses.memory,
+        Aside::Ask(question) => engine.answer(match question {
+            Question::Access(access) => match access.space {
+                Space::Ports => reach(&buses.ports, access),
+                Space::Memory => reach(&buses.memory, access),
             },
-            access,
-        )))?,
-        Aside::WhatTime => engine.tell(Aside::Time(clock::now(first.offset)))?,
-        Aside::WhatRate => engine.tell(Aside::Rate(first.khz))?,
-        Aside::Answer(_) | Aside::Time(_) | Aside::Rate(_) => answers.send(aside)?,
+            Question::Time => clock::now(first.offset),
+            Question::Rate => first.khz,
+        })?,
     }
     Ok(())
 }

@@ -1,33 +1,14 @@
 //! The second server's way to the machine's devices, which are the first's.
 
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::Arc;
 
 use kvm_ioctls::VmFd;
-use straddle::aside::{Aside, DeviceAccess, MOST_BYTES, Space};
+use straddle::aside::{DeviceAccess, MOST_BYTES, Question, Space};
 use straddle::guest::INTERRUPT;
 
 use super::Shared;
 use super::doors::interrupt_any;
-use crate::vm::bus::{self, Bus, Device, lock, read_le, write_le};
-
-/// Where the answers to this server's questions arrive. It asks one at a
-/// time: it has one processor.
-static ANSWERS: OnceLock<Mutex<mpsc::Receiver<Aside>>> = OnceLock::new();
-
-pub fn answers_from(receiver: mpsc::Receiver<Aside>) -> anyhow::Result<()> {
-    ANSWERS
-        .set(Mutex::new(receiver))
-        .map_err(|_| anyhow::anyhow!("the answers are heard already"))
-}
-
-pub fn ask(engine: &Shared, question: Aside) -> anyhow::Result<Aside> {
-    let answers = ANSWERS
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("nobody hears the answers yet"))?;
-    let answers = lock(answers);
-    engine.tell(question)?;
-    Ok(answers.recv()?)
-}
+use crate::vm::bus::{self, Bus, Device, read_le, write_le};
 
 /// What a processor reads where there is no device.
 const NOTHING: u8 = 0xff;
@@ -58,10 +39,7 @@ impl Far {
             length,
             value,
         };
-        match ask(&self.engine, Aside::Access(access))? {
-            Aside::Answer(value) => Ok(value),
-            other => anyhow::bail!("answered with {other:?}"),
-        }
+        Ok(self.engine.ask(Question::Access(access))?)
     }
 }
 
