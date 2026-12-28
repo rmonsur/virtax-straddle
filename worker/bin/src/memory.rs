@@ -115,6 +115,13 @@ pub trait Memory: Send + Sync + 'static {
         self.reader(memory)
     }
 
+    /// Whether the memory named `memory` is known to be no more, and not only
+    /// out of reach: the host it was in started again.
+    fn is_gone(&self, memory: &str) -> bool {
+        let _ = memory;
+        false
+    }
+
     /// Writes `data` into the memory named `memory` at `at`, through this
     /// worker's own mapping of it: what is written becomes the own layer of
     /// the region that lies there.
@@ -1027,6 +1034,11 @@ impl Memory for Module {
         } else {
             self.reader(memory)
         }
+    }
+
+    fn is_gone(&self, memory: &str) -> bool {
+        module::MemoryName::try_from(memory)
+            .is_ok_and(|name| matches!(module::Memory::take(&name), Ok(Err(_))))
     }
 
     fn reading(

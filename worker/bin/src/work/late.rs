@@ -172,6 +172,18 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 }
 
 impl Coming {
+    /// Pages that come from `from`, of a machine with one region.
+    #[cfg(test)]
+    pub(super) fn of(from: NodeName, pages: Arc<dyn LatePages>) -> Self {
+        Self {
+            attempt: "an attempt".into(),
+            from,
+            pages,
+            regions: Arc::new(vec![("m.memory".into(), 0, 1 << 20)]),
+            stop: CancellationToken::new(),
+        }
+    }
+
     fn whole(&self) -> Vec<Run> {
         self.regions
             .iter()

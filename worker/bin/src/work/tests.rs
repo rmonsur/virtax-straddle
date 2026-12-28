@@ -459,6 +459,7 @@ mod hibernation;
 mod idle_disks;
 mod lacking;
 mod last;
+mod late_stop;
 mod layers;
 mod let_go;
 mod machines;
@@ -496,6 +497,8 @@ struct Module {
     /// puts memory away does: through a reader made for a list of regions,
     /// which reads the pages as `paged`.
     by_region: bool,
+    /// The host started again: it has no memory of a machine any more.
+    gone: bool,
     /// The regions each reader made region by region was made for.
     region_lists: Vec<Vec<(RegionName, u64, u64)>>,
     /// Called with the number of each ask of what was written, once it is
@@ -900,6 +903,10 @@ impl Memory for FakeMemory {
         regions: &[(RegionName, u64, u64)],
     ) -> anyhow::Result<Arc<dyn crate::memory::PagesOut>> {
         self.reading(memory, regions)
+    }
+
+    fn is_gone(&self, _: &str) -> bool {
+        self.0.lock().unwrap().gone
     }
 
     fn written(&self, _: &RegionName, _: u64) -> anyhow::Result<Vec<(u64, u64)>> {
@@ -1623,7 +1630,12 @@ impl Vmm for FakeVmm {
         &self,
         request: Request<vmm::StopRequest>,
     ) -> Result<Response<vmm::Busy>, Status> {
-        self.5.lock().unwrap().push(request.into_inner().grace);
+        let grace = request.into_inner().grace;
+        self.5.lock().unwrap().push(grace);
+        if grace.is_some() {
+            let takes = *self.4.lock().unwrap();
+            tokio::time::sleep(takes).await;
+        }
         self.to(machine::Phase::Stopped)
     }
 

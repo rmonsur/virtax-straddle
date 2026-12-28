@@ -94,8 +94,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     }
 
     /// Answers for the pages again; a memory that cannot be read is owed all
-    /// the same, and tried until it can.
+    /// the same, and tried until it can. One that is no more is owed no
+    /// longer: the other worker hears so, and the machine there is lost.
     fn owes_on(self: &Arc<Self>, id: &MachineId, regions: Vec<Placed>, attempt: String) {
+        if self.parts.memory.is_gone(&memory_name(id)) {
+            tracing::error!(%id, "the memory of a machine that moved is no more, and this worker still owed pages of it: they are lost");
+            self.finished(id);
+            return;
+        }
         self.owing.owe_unread(&id.0, &attempt);
         if self.reads_owed(id, &regions, &attempt) {
             return;

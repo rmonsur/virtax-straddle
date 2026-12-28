@@ -12667,6 +12667,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             }
         };
         tokio::pin!(gentle);
+        // A vmm ends its machine by itself once the grace is over, and KVM
+        // ends none while something waits for a page of it.
+        let over = tokio::time::sleep(grace);
+        tokio::pin!(over);
+        let mut is_over = false;
         match oci {
             true => {
                 tracing::info!(%id, grace_ms = grace.as_millis(), "init is asked to shut the machine down")
@@ -12717,6 +12722,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                         _ => {}
                     }
                 }
+                () = &mut over, if !is_over => {
+                    is_over = true;
+                    self.shared.stop_coming_late(id).await;
+                }
                 () = async {
                     match until {
                         Some(until) => tokio::time::sleep_until(until).await,
@@ -12763,6 +12772,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
 
     /// Ends `id` at once; a machine its vmm already holds stopped is ended.
     async fn end_now(&mut self, id: &MachineId) -> anyhow::Result<()> {
+        // First: KVM ends no machine while something waits for a page of it.
+        self.shared.stop_coming_late(id).await;
         let Err(error) = self.order(id, Steer::Stop { power_button: None }).await else {
             return Ok(());
         };
