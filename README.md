@@ -1,3 +1,10 @@
+> **This is a changed copy of [virtax](https://github.com/boxd-sh/virtax) 0.1.23, made for the virtax holiday hackathon.** It is not virtax's own release. Start at **[straddle](https://github.com/rmonsur/straddle)**: what it does, a video, the results, and how to run it.
+>
+> - A running machine that is too busy to move is moved all the same: `worker/bin/src/work/late/`, `worker/kernel/zig/Late.zig`
+> - One machine runs on two servers at once: `worker/vmm/src/vm/straddle/`
+>
+> [Every change](https://github.com/rmonsur/virtax-straddle/compare/5e2917f34...entry). Below is virtax's own README.
+
 ![Virtax](.github/assets/virtax-logo-light.png#gh-light-mode-only)
 ![Virtax](.github/assets/virtax-logo-dark.png#gh-dark-mode-only)
 
