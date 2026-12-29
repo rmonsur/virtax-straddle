@@ -47,6 +47,7 @@ struct Here {
     /// What each late page came as, by region and page; none before it came.
     late: Mutex<BTreeMap<(RegionName, u64), Option<u8>>>,
     waited_for: Mutex<Vec<(RegionName, u64)>>,
+    told: Mutex<Vec<(RegionName, u64)>>,
     lost: AtomicU64,
 }
 
@@ -72,6 +73,8 @@ impl LatePages for Here {
     }
 
     fn tell_again(&self, _: &RegionName) -> anyhow::Result<()> {
+        let told = std::mem::take(&mut *self.told.lock().unwrap());
+        self.waited_for.lock().unwrap().extend(told);
         Ok(())
     }
 
@@ -97,10 +100,11 @@ impl LatePages for Here {
             .filter(|((of, _), came)| of == region && came.is_none())
             .count() as u64;
         let mut waited_for = self.waited_for.lock().unwrap();
-        let (told, kept) = std::mem::take(&mut *waited_for)
+        let (told, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *waited_for)
             .into_iter()
             .partition(|(of, _)| of == region);
         *waited_for = kept;
+        self.told.lock().unwrap().extend(told.iter().cloned());
         Ok(Some(Awaited {
             runs: told
                 .into_iter()
@@ -256,6 +260,21 @@ async fn a_worker_started_again_after_the_last_page_loses_nothing_that_was_given
         .await
         .expect("in time");
     assert_eq!(end, End::AllCame, "the other worker holds none of it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_waited_for_is_still_told_to_whoever_listens_after_the_rest_was_counted() {
+    let bench = bench();
+    let region = RegionName::from("low");
+    bench
+        .here
+        .waited_for
+        .lock()
+        .unwrap()
+        .push((region.clone(), 7));
+    assert_eq!(bench.puller.left().await.unwrap(), Some(2 * PAGES));
+    let awaited = bench.here.awaited(&region, Duration::ZERO).unwrap();
+    assert_eq!(awaited.unwrap().runs, [(7 * PAGE, PAGE)]);
 }
 
 #[tokio::test(start_paused = true)]

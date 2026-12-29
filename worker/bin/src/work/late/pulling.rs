@@ -177,14 +177,21 @@ impl Puller {
         change(&mut self.pulled.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
-    /// How many pages are still to come; none once the memory is gone.
+    /// How many pages are still to come; none once the memory is gone. The
+    /// host module tells what the machine waits for only once, and with this
+    /// count: it is told anew, for whoever listens to ask for it first.
     async fn left(&self) -> anyhow::Result<Option<u64>> {
         let this = self.clone();
         super::super::blocking(move || {
             let mut left = 0;
             for (region, _, _) in this.regions.iter() {
                 match this.pages.awaited(region, Duration::ZERO)? {
-                    Some(awaited) => left += awaited.left,
+                    Some(awaited) => {
+                        left += awaited.left;
+                        if !awaited.runs.is_empty() {
+                            this.pages.tell_again(region)?;
+                        }
+                    }
                     None => return Ok(None),
                 }
             }
