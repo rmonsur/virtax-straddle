@@ -342,6 +342,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         tracing::info!(
             %id,
             %to,
+            attempt = %self.attempt,
             paused_saved_us = ready.saved.as_micros(),
             last_us = ready.last.saturating_sub(ready.saved).as_micros(),
             released_us = ready.released_at.saturating_sub(ready.saved).as_micros(),

@@ -245,3 +245,33 @@ async fn a_machine_given_up_here_asks_for_no_more() {
         .unwrap();
     assert_eq!(end, End::Over);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_started_again_after_the_last_page_loses_nothing_that_was_given_up() {
+    let bench = bench();
+    for came in bench.here.late.lock().unwrap().values_mut() {
+        *came = Some(0);
+    }
+    let end = tokio::time::timeout(TIMELY, bench.puller.pull(&bench.puller.whole()))
+        .await
+        .expect("in time");
+    assert_eq!(end, End::AllCame, "the other worker holds none of it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_other_worker_is_told_for_as_long_as_a_long_cut_lasts() {
+    const CUT: Duration = Duration::from_secs(3600);
+    let bench = bench();
+    let tried = Arc::new(AtomicU64::new(0));
+    let counted = Arc::clone(&tried);
+    let puller = Puller {
+        reach: Arc::new(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+            None
+        }),
+        ..bench.puller.clone()
+    };
+    let told = tokio::time::timeout(CUT, puller.all_came()).await;
+    assert!(told.is_err(), "it goes on while nobody hears it");
+    assert!(tried.load(Ordering::Relaxed) > 100);
+}

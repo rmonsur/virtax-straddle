@@ -80,7 +80,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 
     fn pull(self: &Arc<Self>, id: &MachineId, coming: Coming, runs: Vec<Run>) {
         let bytes: u64 = runs.iter().map(|run| run.len).sum();
-        tracing::info!(%id, from = %coming.from, bytes, runs = runs.len(), "the machine runs here before all of its memory came: the rest is asked for");
+        tracing::info!(%id, from = %coming.from, attempt = %coming.attempt, bytes, runs = runs.len(), "the machine runs here before all of its memory came: the rest is asked for");
         let (shared, from) = (Arc::clone(self), coming.from.clone());
         let puller = Puller {
             machine: id.0.clone(),
@@ -108,6 +108,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         match &end {
             End::AllCame => tracing::info!(
                 %id,
+                attempt = %puller.attempt,
                 bytes = pulled.bytes,
                 took_ms = took.as_millis(),
                 mb_per_s = format!("{:.0}", pulled.bytes as f64 / took.as_secs_f64() / 1e6),
@@ -120,10 +121,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 "every page of the moved machine is here"
             ),
             End::Over => {
-                tracing::info!(%id, bytes = pulled.bytes, "the pages still to come are wanted no more: the machine is not here");
+                tracing::info!(%id, attempt = %puller.attempt, bytes = pulled.bytes, "the pages still to come are wanted no more: the machine is not here");
             }
             End::Lost(why) => {
-                tracing::error!(%id, bytes = pulled.bytes, "the pages still to come are lost, and the machine with them: {why}");
+                tracing::error!(%id, attempt = %puller.attempt, bytes = pulled.bytes, "the pages still to come are lost, and the machine with them: {why}");
             }
         }
         let ours = {
@@ -136,11 +137,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         if let (End::Lost(_), Some(coming)) = (&end, &ours) {
             coming.lose().await;
         }
-        if ours.is_some() {
-            self.finished(id);
-        }
-        puller.all_came().await;
         let _ = self.wake.send(());
+        // Forgotten only once the other worker was told: started again before
+        // that, this one tells it then.
+        puller.all_came().await;
+        if ours.is_some() {
+            self.finished_coming(id, &puller.attempt);
+        }
     }
 
     /// The worker that machine `id`, which runs here, still has pages on.
@@ -224,6 +227,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let Some(mut all_came) = self.shared.owing.all_came(&id.0) else {
             return Ok(());
         };
+        let attempt = self.shared.owing.attempt(&id.0).unwrap_or_default();
         let began = Instant::now();
         while !*all_came.borrow_and_update() {
             tokio::select! {
@@ -234,11 +238,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 }
             }
             if !self.shared.is_elsewhere(id) {
-                tracing::info!(%id, "the machine is no longer on the worker it moved to: no page of it is owed");
+                tracing::info!(%id, %attempt, "the machine is no longer on the worker it moved to: no page of it is owed");
                 break;
             }
         }
-        tracing::info!(%id, owed_ms = began.elapsed().as_millis(), "the worker the machine moved to needs nothing more of it");
+        tracing::info!(%id, %attempt, owed_ms = began.elapsed().as_millis(), "the worker the machine moved to needs nothing more of it");
         self.shared.owing.forgive(&id.0);
         Ok(())
     }

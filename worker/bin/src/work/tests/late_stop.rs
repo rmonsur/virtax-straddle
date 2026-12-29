@@ -156,3 +156,33 @@ async fn a_worker_whose_host_started_again_says_that_the_pages_it_owed_are_lost(
     );
     assert!(noted.is_some());
 }
+
+#[tokio::test]
+async fn the_end_of_one_move_leaves_the_note_of_the_next_alone() {
+    let bench = Bench::new().await;
+    let id = MachineId::from("m");
+    let notes = |unfinished: Option<Unfinished>| {
+        lock(&bench.shared.held).0.insert(
+            id.clone(),
+            HeldMachine {
+                unfinished,
+                ..HeldMachine::default()
+            },
+        );
+        bench.shared.finished_coming(&id, "the first");
+        lock(&bench.shared.held)
+            .0
+            .get(&id)
+            .and_then(|held| held.unfinished.clone())
+    };
+    let first = Unfinished::Comes {
+        from: "worker-1".into(),
+        attempt: "the first".into(),
+    };
+    let next = Unfinished::Owed {
+        attempt: "the next".into(),
+    };
+    assert_eq!(notes(Some(first)), None);
+    assert_eq!(notes(Some(next.clone())), Some(next));
+    bench.end().await;
+}

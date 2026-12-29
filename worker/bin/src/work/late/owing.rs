@@ -100,6 +100,14 @@ impl Owing {
             .map(|owed| owed.all_came.subscribe())
     }
 
+    /// The attempt to move `machine` under which its pages are owed.
+    pub fn attempt(&self, machine: &str) -> Option<String> {
+        self.debts()
+            .owed
+            .get(machine)
+            .map(|owed| owed.attempt.clone())
+    }
+
     /// Answers one call of the other worker.
     pub fn answer(&self, asked: LateRequest) -> Result<Chunks, Status> {
         let runs = asked_runs(&asked)?;

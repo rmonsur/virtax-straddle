@@ -47,6 +47,17 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         self.keep_held(durable::Keeping::Synced);
     }
 
+    /// As [`Self::finished`], of the move `attempt` to here: one that began
+    /// since stays noted.
+    pub(in super::super) fn finished_coming(&self, id: &MachineId, attempt: &str) {
+        let is_noted = lock(&self.held).0.get(id).is_some_and(|held| {
+            matches!(&held.unfinished, Some(Unfinished::Comes { attempt: of, .. }) if of == attempt)
+        });
+        if is_noted {
+            self.finished(id);
+        }
+    }
+
     /// As this worker starts: goes on with the moves that were unfinished as
     /// it stopped, on either side of them.
     pub(in super::super) fn go_on_unfinished(self: &Arc<Self>) {

@@ -30,9 +30,11 @@ const ANSWERS: Duration = Duration::from_secs(5);
 const SETTLES: Duration = Duration::from_millis(5);
 const FIRST_GAP: Duration = Duration::from_millis(50);
 const LONGEST_GAP: Duration = Duration::from_secs(2);
-/// How often the other worker is told that every page came before it is left
-/// to find out by itself.
-const TELLS: usize = 20;
+/// How long at most until the other worker is told again that every page came.
+const LONGEST_TELL_GAP: Duration = Duration::from_secs(30);
+/// How often it is told: for a day. Until it hears, it keeps the memory, and
+/// its host waits before it shuts down.
+const TELLS: usize = 2880;
 
 /// Why no more pages are asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +104,11 @@ impl From<NotLaid> for Failed {
 impl Puller {
     /// Asks for `runs` until every page of the machine came.
     pub async fn pull(&self, runs: &[Run]) -> End {
+        // This worker may have started again after the last page came: the
+        // other one may have given the memory up since, and nothing is lost.
+        if matches!(self.left().await, Ok(Some(0))) {
+            return End::AllCame;
+        }
         self.rest().again(runs);
         let mut listening = self.listen();
         let end = loop {
@@ -146,9 +153,9 @@ impl Puller {
                 }
             }
             tokio::time::sleep(gap).await;
-            gap = (gap * 2).min(LONGEST_GAP);
+            gap = (gap * 2).min(LONGEST_TELL_GAP);
         }
-        tracing::warn!(machine = %self.machine, "the worker the machine came from was not told that every page is here: it holds its copy still");
+        tracing::warn!(machine = %self.machine, attempt = %self.attempt, "the worker the machine came from was not told that every page is here: it holds its copy still");
     }
 
     /// The whole of the machine's memory: a page that came is laid no more.
@@ -232,7 +239,7 @@ impl Puller {
             };
             *peer = None;
             self.count(|pulled| pulled.again += 1);
-            tracing::info!(machine = %self.machine, "pages still to come are asked for again: {error:#}");
+            tracing::info!(machine = %self.machine, attempt = %self.attempt, "pages still to come are asked for again: {error:#}");
             tokio::time::sleep(gap).await;
             gap = (gap * 2).min(LONGEST_GAP);
         }
