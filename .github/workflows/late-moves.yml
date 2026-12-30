@@ -1,0 +1,60 @@
+# The tests of what this fork changes, on GitHub's own runners. It publishes nothing and needs no secrets.
+name: late moves
+
+on:
+  push:
+    branches: [entry]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: late-moves-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: worker
+            run: cargo test --locked --package virtax-worker --bins
+          - name: vmm
+            run: cargo test --locked --package virtax-vmm --lib
+          - name: cluster
+            run: cargo test --locked --package virtax-cluster --lib
+          - name: clippy
+            run: cargo clippy --locked --package virtax-worker --package virtax-vmm --package virtax-cluster --all-targets -- -D warnings
+          # Boots the runner's own kernel in a VM with the module that was just built, and runs the module's whole suite.
+          - name: host module
+            run: sudo chmod 666 /dev/kvm && worker/kernel/try/in-vm "$HOME/tree"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: The tools, by virtax's own setup
+        run: ./setup --without-go-modules
+      - name: The headers of the kernel that runs
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq "linux-headers-$(uname -r)" "linux-image-$(uname -r)" >/dev/null
+          echo "VIRTAX_KERNEL_HEADERS=/usr/src/linux-headers-$(uname -r)" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/tree"
+          ln -s "/usr/src/linux-headers-$(uname -r)" "$HOME/tree/linux"
+          sudo install -m 644 "/boot/vmlinuz-$(uname -r)" "$HOME/tree/vmlinuz"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.run }}
