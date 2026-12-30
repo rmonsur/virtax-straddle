@@ -49,7 +49,7 @@ jobs:
           git clone --quiet --depth 1 --branch entry https://github.com/rmonsur/straddle.git ../straddle
           git -C ../straddle log --oneline -1
       - name: The tools, by virtax's own setup
-        run: ./setup --without-go-modules
+        run: ./setup
       - name: The headers of the kernel that runs
         run: |
           set -euo pipefail
