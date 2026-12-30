@@ -153,6 +153,13 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .map(|coming| coming.from.clone())
     }
 
+    /// The attempt that machine `id`, which runs here, still has pages to come of.
+    pub(super) fn comes_late_by(&self, id: &MachineId) -> Option<String> {
+        lock(&self.coming_late)
+            .get(id)
+            .map(|coming| coming.attempt.clone())
+    }
+
     /// What is kept of machine `id` as it starts here with pages still to come.
     pub(super) fn comes_unfinished(&self, id: &MachineId) -> Option<Unfinished> {
         lock(&self.coming_late)

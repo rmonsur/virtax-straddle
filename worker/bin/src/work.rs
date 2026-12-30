@@ -7731,9 +7731,12 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
         }
         let ran = started.elapsed();
         let arrival = lock(&self.arrivals).remove(id);
+        // Only of a move whose pages still come: which one it is that ran.
+        let attempt = self.comes_late_by(id);
         match &arrival {
             Some(arrival) => tracing::info!(
                 %id,
+                attempt,
                 ran_us = ran.as_micros(),
                 told_to_seen_us = signed_us(started, arrival.seen),
                 seen_to_ran_us = signed_us(arrival.seen, arrival.ran),
@@ -7742,7 +7745,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 "a moved machine runs here, as it was told"
             ),
             None => {
-                tracing::info!(%id, ran_us = ran.as_micros(), "a moved machine runs here, as it was told");
+                tracing::info!(%id, attempt, ran_us = ran.as_micros(), "a moved machine runs here, as it was told");
             }
         }
         Ok(crate::peers::Ran {

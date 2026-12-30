@@ -32,6 +32,17 @@ fn placed(held: &HeldMachine) -> Vec<Placed> {
         .collect()
 }
 
+/// Forgets the move `attempt` to here, if that is the one noted, and says
+/// whether it was. Both under the one lock whoever calls it holds.
+fn over(noted: &mut Option<Unfinished>, attempt: &str) -> bool {
+    let is_it =
+        matches!(noted, Some(Unfinished::Comes { attempt: of, .. }) if of.as_str() == attempt);
+    if is_it {
+        *noted = None;
+    }
+    is_it
+}
+
 impl<C: Cluster, P: Processes> Shared<C, P> {
     /// Notes in what this worker holds of machine `id` whether its move is
     /// unfinished; it is written with the next keep.
@@ -48,13 +59,14 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     }
 
     /// As [`Self::finished`], of the move `attempt` to here: one that began
-    /// since stays noted.
+    /// since stays noted, also one that begins just now.
     pub(in super::super) fn finished_coming(&self, id: &MachineId, attempt: &str) {
-        let is_noted = lock(&self.held).0.get(id).is_some_and(|held| {
-            matches!(&held.unfinished, Some(Unfinished::Comes { attempt: of, .. }) if of == attempt)
-        });
-        if is_noted {
-            self.finished(id);
+        let was_noted = lock(&self.held)
+            .0
+            .get_mut(id)
+            .is_some_and(|held| over(&mut held.unfinished, attempt));
+        if was_noted {
+            self.keep_held(durable::Keeping::Synced);
         }
     }
 
@@ -148,6 +160,29 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_move_that_is_noted_is_forgotten() {
+        let comes = |attempt: &str| {
+            Some(Unfinished::Comes {
+                from: "one".into(),
+                attempt: attempt.into(),
+            })
+        };
+        let owed = Some(Unfinished::Owed {
+            attempt: "m-1".into(),
+        });
+        for (noted, is_over) in [
+            (comes("m-1"), true),
+            (comes("m-2"), false),
+            (owed, false),
+            (None, false),
+        ] {
+            let mut left = noted.clone();
+            assert_eq!(over(&mut left, "m-1"), is_over);
+            assert_eq!(left, if is_over { None } else { noted });
+        }
+    }
 
     #[test]
     fn a_held_file_of_a_build_before_has_no_unfinished_move_and_one_is_read_back() {
