@@ -45,9 +45,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - name: The engine that the VMM is built against, beside this
+        # The commit that the measured build names, and not whatever is newest.
+        env:
+          ENGINE: d45407d0b0cfdac9f497703eff485bf3289c7d81
         run: |
-          git clone --quiet --depth 1 --branch entry https://github.com/rmonsur/straddle.git ../straddle
-          git -C ../straddle log --oneline -1
+          git init --quiet ../straddle
+          git -C ../straddle fetch --quiet --depth 1 https://github.com/rmonsur/straddle.git "$ENGINE"
+          git -C ../straddle checkout --quiet FETCH_HEAD
+          test "$(git -C ../straddle rev-parse HEAD)" = "$ENGINE"
       - name: The tools, by virtax's own setup
         run: ./setup
       - name: The headers of the kernel that runs
