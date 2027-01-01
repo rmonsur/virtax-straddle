@@ -115,6 +115,7 @@ impl Alone {
                         held_still_at_most: None,
                         ended: None,
                         arriving: None,
+                        owed: None,
                     },
                 );
             })

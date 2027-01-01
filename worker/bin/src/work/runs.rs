@@ -401,6 +401,7 @@ mod tests {
             held_still_at_most: None,
             ended: None,
             arriving: arriving.map(NodeName::from),
+            owed: None,
             begin: None,
         }
     }
