@@ -23,6 +23,9 @@ async fn moved_away(owed: bool) -> Bench {
     bench.create("m", "10.64.0.3").await;
     want(&bench.local, phase_of("m", Phase::Running)).await;
     stop(&bench).await;
+    // What its stop still clears away would take what is put here next: a
+    // worker that starts again has no such work under way.
+    within_patience(|| !is_held(&bench)).await;
     let here = bench.shared.node();
     bench
         .local
@@ -55,6 +58,12 @@ async fn stop(bench: &Bench) {
     };
     want(&bench.local, stopped).await;
     want(&bench.local, phase_of("m", Phase::Stopped)).await;
+}
+
+fn is_held(bench: &Bench) -> bool {
+    lock(&bench.shared.held)
+        .0
+        .contains_key(&MachineId::from("m"))
 }
 
 fn noted(bench: &Bench) -> Option<Unfinished> {
