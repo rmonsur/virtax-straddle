@@ -35,7 +35,7 @@ jobs:
           - name: cluster
             run: cargo test --locked --package virtax-cluster --lib
           - name: cluster, whole
-            run: cargo test --locked --no-fail-fast --package virtax-cluster --tests -- --skip apply:: --skip raft:: --skip state::
+            run: 'cargo test --locked --no-fail-fast --package virtax-cluster --tests -- --skip apply:: --skip raft:: --skip state::'
           - name: clippy
             run: cargo clippy --locked --package virtax-worker --package virtax-vmm --package virtax-cluster --all-targets -- -D warnings
           # Boots the runner's own kernel in a VM with the module that was just built, and runs the module's whole suite.
