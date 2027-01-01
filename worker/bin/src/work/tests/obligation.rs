@@ -14,32 +14,47 @@ fn prepared() -> Unfinished {
     }
 }
 
-/// A bench that has machine "m" running on another worker, which still needs
-/// pages of this one's if `owed`.
+/// A bench that started again after it had prepared the switch of machine "m",
+/// which runs on another worker now and needs pages of this one's if `owed`.
+/// No vmm of it is here any more: what is left is its memory.
 async fn moved_away(owed: bool) -> Bench {
     let bench = Bench::new().await;
     bench.local.at_the_thirteenth_rules();
     bench.create("m", "10.64.0.3").await;
     want(&bench.local, phase_of("m", Phase::Running)).await;
+    stop(&bench).await;
     let here = bench.shared.node();
     bench
         .local
         .change(|state| {
             let machine = state.machines.get_mut(&MachineId::from("m")).unwrap();
             machine.on = Some("worker-9".into());
+            machine.phase = Phase::Running;
+            machine.wanted = Phase::Running;
             machine.owed = owed.then(|| Owed {
                 from: here,
                 attempt: ATTEMPT.into(),
             });
-            lock(&bench.shared.held)
-                .0
-                .get_mut(&MachineId::from("m"))
-                .unwrap()
-                .unfinished = Some(prepared());
+            lock(&bench.shared.held).0.insert(
+                MachineId::from("m"),
+                HeldMachine {
+                    unfinished: Some(prepared()),
+                    ..HeldMachine::default()
+                },
+            );
             bench.shared.go_on_unfinished();
         })
         .unwrap();
     bench
+}
+
+async fn stop(bench: &Bench) {
+    let stopped = Want::Want {
+        machine: "m".into(),
+        phase: Phase::Stopped,
+    };
+    want(&bench.local, stopped).await;
+    want(&bench.local, phase_of("m", Phase::Stopped)).await;
 }
 
 fn noted(bench: &Bench) -> Option<Unfinished> {

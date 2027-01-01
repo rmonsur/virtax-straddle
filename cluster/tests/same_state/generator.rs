@@ -3085,6 +3085,10 @@ pub const NOT_MADE: &[(&str, &str)] = &[
         "of the tenth rules, and the fixtures are logs at rules 5: below them it is refused as a report of nothing, as by every build before",
     ),
     (
+        "Released",
+        "of this fork's thirteenth rules, and the fixtures are logs at rules 5: below them it is refused; apply's owed tests apply it at 13",
+    ),
+    (
         "PinnedSaid",
         "of the ninth rules, and the fixtures are logs at rules 5: below them it is refused as an empty change, as by every build before; apply's pin tests apply it at 9",
     ),
