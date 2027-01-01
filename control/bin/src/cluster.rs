@@ -58,6 +58,7 @@ fn given(state: &virtax_cluster::state::State) -> Vec<Member> {
                     member.pool = Some(pool);
                     member.pool_free = Some(free);
                 }
+                member.owes_memory_to = virtax_cluster::apply::owed::owed_by(state, &name);
             }
             member
         })

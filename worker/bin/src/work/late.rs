@@ -18,6 +18,7 @@ use crate::memory::late::LatePages;
 use crate::names::{MachineId, NodeName};
 
 mod laying;
+mod obligation;
 pub mod owing;
 mod pulling;
 mod restarted;
@@ -138,9 +139,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             coming.lose().await;
         }
         let _ = self.wake.send(());
-        // Forgotten only once the other worker was told: started again before
-        // that, this one tells it then.
-        puller.all_came().await;
+        // Forgotten only once the other worker and the cluster were told:
+        // started again before that, this one tells them then. Neither waits
+        // for the other, since either may be out of reach.
+        tokio::join!(puller.all_came(), self.say_released(id, puller, &end));
         if ours.is_some() {
             self.finished_coming(id, &puller.attempt);
         }
@@ -238,11 +240,23 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let began = Instant::now();
         while !*all_came.borrow_and_update() {
             tokio::select! {
-                _ = all_came.changed() => {}
+                said = all_came.changed() => {
+                    if said.is_err() {
+                        // Forgiven meanwhile, or owed anew.
+                        let Some(anew) = self.shared.owing.all_came(&id.0) else {
+                            break;
+                        };
+                        all_came = anew;
+                    }
+                }
                 () = tokio::time::sleep(LOOKS) => {}
                 () = self.stopping.cancelled() => {
                     bail!("this worker is stopping, and the worker the machine moved to still lacks pages of it");
                 }
+            }
+            if self.shared.is_released(id, &attempt) {
+                tracing::info!(%id, %attempt, "the cluster has that no page of the machine is owed any more");
+                break;
             }
             if !self.shared.is_elsewhere(id) {
                 tracing::info!(%id, %attempt, "the machine is no longer on the worker it moved to: no page of it is owed");

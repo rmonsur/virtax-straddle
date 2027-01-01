@@ -94,6 +94,9 @@ message Member {
   // From rules 8: what the member's host has, as it last said; a worker
   // that has not said is x86-64.
   optional virtax.machine.Has has = 23;
+  // The machines on other workers that still need memory of this one: a
+  // drain waits for them. Worked out as the member is shown, never kept.
+  repeated string owes_memory_to = 1013;
 }
 
 message WorkerPool {
@@ -220,6 +223,9 @@ message Change {
     HasSaid has_said = 121;
     Pin pin = 122;
     PinnedSaid pinned_said = 123;
+    // From rules 13. The number is far from virtax's own, which go on from
+    // 124: this is a fork's.
+    Released released = 1013;
   }
 }
 
@@ -237,6 +243,16 @@ message Agreed {
 message Arriving {
   // The worker the machine came from, which holds it still.
   string from = 1;
+}
+
+// Memory of a machine that is only on the worker it moved from, though it
+// runs on the other: from the change that agreed the switch until the worker
+// it runs on says that every page came.
+message Owed {
+  string from = 1;
+  string to = 2;
+  // The attempt of the move, which no other move has.
+  string attempt = 3;
 }
 
 message Placed {
@@ -271,6 +287,8 @@ message Placed {
   // From rules 8: what the machine needs of a worker, fixed when it was
   // made; x86-64 when absent, as for every machine made before rules 8.
   optional virtax.machine.Needs needs = 21;
+  // From rules 13.
+  optional Owed owed = 1013;
 }
 
 // The last move or hibernation of a machine that was called off, why and

@@ -99,6 +99,7 @@ pub fn switch(state: &mut State, switch: proto::Switch) -> Applied {
     given(&switch.to, "the worker the machine moves to")?;
     machine_at(state, &switch.machine)?;
     expected(state, &switch).map_err(|why| refused(&switch.machine, why))?;
+    let owes = crate::rules::thirteenth(state) && !switch.owes.is_empty();
     let (carried, answer) = super::change_machine(state, &switch.machine, |machine| {
         machine.on = Some(switch.to.clone());
         machine.moving = None;
@@ -106,6 +107,11 @@ pub fn switch(state: &mut State, switch: proto::Switch) -> Applied {
             from: switch.from.clone(),
         });
         machine.called_off = None;
+        machine.owed = owes.then(|| proto::Owed {
+            from: switch.from.clone(),
+            to: switch.to.clone(),
+            attempt: switch.owes.clone(),
+        });
         let carried = machine.from.take();
         (carried, Answer::of(&*machine))
     })?;

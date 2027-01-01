@@ -399,6 +399,7 @@ impl Ninth {
             }],
             incarnation: 0,
             sequence: 0,
+            owes: String::new(),
         }));
     }
 

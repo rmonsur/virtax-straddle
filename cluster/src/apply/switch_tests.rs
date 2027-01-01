@@ -179,6 +179,7 @@ fn switch(held: &[u64]) -> proto::Switch {
         }],
         incarnation: 1,
         sequence: 2,
+        owes: String::new(),
     }
 }
 
@@ -1492,3 +1493,6 @@ fn below_the_ninth_rules_an_arriving_machine_is_resized_plugged_and_unplugged_as
         assert!(matches!(outcome, Outcome::Done(_)), "{what}: {outcome:?}");
     }
 }
+
+#[path = "owed_tests.rs"]
+mod owed_tests;

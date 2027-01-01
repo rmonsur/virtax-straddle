@@ -75,10 +75,9 @@ fn drains_settle(state: &State) -> bool {
     if draining.is_empty() {
         return false;
     }
-    let machines = state.table::<crate::state::Machines>();
     draining
         .iter()
-        .any(|name| machines.count::<crate::state::MachineOn>(&String::from(*name)) == 0)
+        .any(|name| super::owed::nothing_held(state, name))
 }
 
 fn waiting(state: &State, waiting: &proto::reported::Waiting) -> Option<Answer> {

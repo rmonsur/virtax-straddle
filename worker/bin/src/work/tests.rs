@@ -463,6 +463,7 @@ mod late_stop;
 mod layers;
 mod let_go;
 mod machines;
+mod obligation;
 mod overtaken;
 mod own_points;
 mod pages;
@@ -4521,6 +4522,7 @@ async fn init_is_told_the_nets_after_each_start_and_again_only_when_what_it_is_t
                     held_still_at_most: None,
                     ended: None,
                     arriving: None,
+                    owed: None,
                     begin: Some(begin_of("n", &[])),
                 },
             );
@@ -4774,6 +4776,7 @@ fn a_running_machine_the_state_places_elsewhere_by_mistake_is_kept() {
         held_still_at_most: None,
         ended: None,
         arriving: None,
+        owed: None,
     };
     state
         .machines
@@ -8084,6 +8087,7 @@ fn a_move_carries_each_net_with_its_own_scope_and_never_guesses_one() {
         held_still_at_most: None,
         ended: None,
         arriving: None,
+        owed: None,
     };
     let id = MachineId::from("m");
     let nets = crate::work::nets_with_scopes("vx-", &id, &machine);
@@ -9032,6 +9036,7 @@ fn a_point_ready_before_it_is_taken_holds_up_no_freeze_and_no_move() {
             held_still_at_most: None,
             ended: None,
             arriving: None,
+            owed: None,
         },
     );
     state.volumes.insert(

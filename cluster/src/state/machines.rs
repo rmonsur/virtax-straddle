@@ -75,6 +75,10 @@ crate::index!(
     pub MachineOn on Machines: String = |machine: &proto::Placed| machine.on.clone()
 );
 crate::index!(
+    /// The machines by the worker that still has memory of them.
+    pub MachineOwed on Machines: String = |machine: &proto::Placed| machine.owed.as_ref().map(|owed| owed.from.clone())
+);
+crate::index!(
     /// The machines by the worker they are moving to.
     pub MachineMoving on Machines: String = |machine: &proto::Placed| machine.moving.clone()
 );
@@ -174,6 +178,7 @@ crate::index!(
 );
 crate::indexes!(pub MachineIndexes for Machines {
     MachineOn,
+    MachineOwed,
     MachineMoving,
     MachineFrom,
     MachineDisk,

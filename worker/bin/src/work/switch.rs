@@ -175,6 +175,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Some(carrying) => carrying,
             None => self.carrying_ahead(id, wanted, to).await,
         };
+        self.prepare_to_owe(id, left.late);
         let still = Instant::now();
         let mut window = Some(self.window_opens());
         self.progress(id, to, crate::progress::Step::SwitchingOver);
@@ -220,7 +221,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 );
             }
             Switched::CalledOff(why) => {
-                self.shared.owing.forgive(&id.0);
+                self.owe_nothing(id);
                 let why = format!("{why:#}");
                 tracing::warn!(%id, %to, held_ms = still.elapsed().as_millis(), "the move is called off: {why}");
                 let volumes: Vec<VolumeName> = wanted
@@ -283,11 +284,17 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             })
             .collect();
         self.give_back_unnamed(id, &ready.released);
+        let owes = self
+            .shared
+            .owing
+            .all_came(&id.0)
+            .map(|_| self.attempt.clone());
         let switch = Switch {
             machine: id.clone(),
             from: self.node(),
             to: to.clone(),
             volumes: ready.released,
+            owes,
         };
         let proposed = self.parts.cluster.switch(switch, still + at_most).await;
         let at = match proposed {

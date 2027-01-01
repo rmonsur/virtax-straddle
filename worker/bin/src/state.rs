@@ -264,11 +264,21 @@ pub struct Machine {
     /// workers: moved here, not yet run or paused on the worker it is on.
     #[serde(default)]
     pub arriving: Option<NodeName>,
+    /// Memory of the machine that is still only on the worker it moved from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owed: Option<Owed>,
     /// An arm64 machine's interrupt controller, from what it needs of a
     /// worker (the cluster's Needs): gic-v3 unless it needs a gic-v2, and
     /// gic-v3 for an x86-64 machine, whose vmm takes no other.
     #[serde(default)]
     pub interrupt_controller: InterruptController,
+}
+
+/// Which worker still has memory of a machine, and of which attempt to move it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owed {
+    pub from: NodeName,
+    pub attempt: String,
 }
 
 /// An arm64 machine's interrupt controller, fixed for its life.
@@ -575,6 +585,9 @@ pub struct Switch {
     pub from: NodeName,
     pub to: NodeName,
     pub volumes: Vec<Released>,
+    /// The attempt under which the machine runs there before all of its
+    /// memory came; none when the memory went with it.
+    pub owes: Option<String>,
 }
 
 /// How a machine's command ended: its exit code, or the signal that ended it
@@ -768,6 +781,10 @@ impl State {
             found.moving = None;
             found.from = None;
             found.arriving = Some(switch.from.clone());
+            found.owed = switch.owes.clone().map(|attempt| Owed {
+                from: switch.from.clone(),
+                attempt,
+            });
             found.regions.clear();
         }
         self.forget_unreferenced_memory();
@@ -2455,6 +2472,7 @@ mod tests {
             held_still_at_most: None,
             ended: None,
             arriving: None,
+            owed: None,
             begin: None,
         }
     }

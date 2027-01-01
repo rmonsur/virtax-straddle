@@ -940,6 +940,7 @@ mod moving_tests {
             held_still_at_most: None,
             ended: None,
             arriving: None,
+            owed: None,
             begin: None,
         };
         assert_eq!(resizing_waits(&machine), None);

@@ -46,6 +46,7 @@ fn machine(volume: &str) -> crate::state::Machine {
         held_still_at_most: None,
         ended: None,
         arriving: None,
+        owed: None,
         begin: None,
     }
 }

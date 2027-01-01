@@ -182,6 +182,9 @@ impl Puller {
     /// count: it is told anew, for whoever listens to ask for it first.
     async fn left(&self) -> anyhow::Result<Option<u64>> {
         let this = self.clone();
+        if this.regions.is_empty() {
+            return Ok(None);
+        }
         super::super::blocking(move || {
             let mut left = 0;
             for (region, _, _) in this.regions.iter() {

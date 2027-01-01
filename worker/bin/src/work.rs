@@ -11998,7 +11998,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let mut would_end: Option<Instant> = None;
         let rounds_began = Instant::now();
         let mut ending = straight::Ending::with_recent(self.recent_rate(to));
-        let mut late = late::rule::Late::of(self.move_late && self.takes(to).late);
+        let mut late = late::rule::Late::of(
+            self.move_late && self.takes(to).late && self.keeps_what_is_owed(),
+        );
         // Set once the rule has said the rounds end, while the switch waits on
         // the other worker or the disks: the rounds sent meanwhile are not the
         // rule's to slow the machine or call the move off by.

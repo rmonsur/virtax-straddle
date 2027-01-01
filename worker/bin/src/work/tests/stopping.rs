@@ -901,6 +901,7 @@ async fn a_late_switch_after_the_undo_is_refused_and_the_machine_stays_here() {
                 from: "worker-0".into(),
                 to: "worker-1".into(),
                 volumes: Vec::new(),
+                owes: None,
             },
             std::time::Instant::now(),
         )

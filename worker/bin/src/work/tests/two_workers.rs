@@ -2060,6 +2060,14 @@ mod slowed {
             self.3.around(&shown, self.0.switch(switch, by)).await
         }
 
+        fn released(
+            &self,
+            machine: &MachineId,
+            attempt: &str,
+        ) -> impl Future<Output = Result<(), String>> + Send {
+            self.0.released(machine, attempt)
+        }
+
         fn grant(&self, layer: &AnyLayer) -> impl Future<Output = Result<Placed, Refused>> + Send {
             self.0.grant(layer)
         }

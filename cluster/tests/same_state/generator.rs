@@ -475,6 +475,7 @@ impl Log {
                 }],
                 incarnation: 0,
                 sequence: 0,
+                owes: String::new(),
             }));
             match self.dice.roll(3) {
                 0 => self.push(C::BringBack(proto::BringBack {
@@ -748,6 +749,7 @@ impl Log {
                             }],
                             incarnation: 0,
                             sequence: 0,
+                            owes: String::new(),
                         }));
                     }
                     _ => match self.dice.chance() {

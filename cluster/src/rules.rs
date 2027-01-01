@@ -155,6 +155,21 @@ pub fn twelfth_number(rules: u32) -> bool {
     rules >= TWELFTH
 }
 
+/// The number of the thirteenth rules, which are this fork's and not
+/// virtax's: a machine that runs before all of its memory came is kept with
+/// the worker that still has the rest, and that worker is not drained before.
+pub const THIRTEENTH: u32 = 13;
+
+/// Whether `state` applies changes by the thirteenth rules or newer.
+pub fn thirteenth(state: &crate::state::State) -> bool {
+    thirteenth_number(crate::rules_of(state))
+}
+
+/// [`thirteenth`] for a number of rules that no state holds yet.
+pub fn thirteenth_number(rules: u32) -> bool {
+    rules >= THIRTEENTH
+}
+
 /// Whether a node whose build said `applies` can apply `rules`: one that
 /// said nothing cannot.
 pub fn can(applies: Option<Applies>, rules: u32) -> bool {

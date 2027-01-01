@@ -52,8 +52,12 @@ impl Owing {
 
     /// As [`Owing::owe`], of a memory that cannot be read yet: whoever asks
     /// for its pages is told to ask again.
+    /// Owed already under that attempt, it stays as it is: that every page
+    /// came may have been said meanwhile.
     pub fn owe_unread(&self, machine: &str, attempt: &str) {
-        self.owe_perhaps(machine, attempt, None);
+        if self.attempt(machine).as_deref() != Some(attempt) {
+            self.owe_perhaps(machine, attempt, None);
+        }
     }
 
     fn owe_perhaps(&self, machine: &str, attempt: &str, memory: Option<Arc<dyn PagesOut>>) {

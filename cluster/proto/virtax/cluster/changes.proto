@@ -519,6 +519,24 @@ message Switch {
   // before the switch: it is applied first.
   uint64 incarnation = 5;
   uint64 sequence = 6;
+  // From rules 13: the attempt under which the machine runs there before all
+  // of its memory came. Empty when the memory went with it.
+  string owes = 1013;
+}
+
+// From rules 13: every page of a machine that ran before its memory came is
+// where it runs now. Only that worker says so, and only of the attempt that
+// is owed; said again, it changes nothing.
+message Released {
+  string machine = 1;
+  string by = 2;
+  string attempt = 3;
+}
+
+// The refusal of a release that is not of what is owed.
+message NotOwed {
+  string machine = 1;
+  string why = 2;
 }
 
 // The switch was refused: the machine runs on where it is.

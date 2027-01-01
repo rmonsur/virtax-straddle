@@ -23,6 +23,9 @@ pub enum Unfinished {
     Comes { from: NodeName, attempt: String },
     /// The machine runs elsewhere, and some of its pages are only here.
     Owed { attempt: String },
+    /// The machine is about to be switched under `attempt`, with pages still
+    /// to come. Only the cluster knows whether that was agreed.
+    Prepared { attempt: String },
 }
 
 fn placed(held: &HeldMachine) -> Vec<Placed> {
@@ -82,6 +85,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             match unfinished {
                 Unfinished::Comes { from, attempt } => self.comes_on(&id, regions, from, attempt),
                 Unfinished::Owed { attempt } => self.owes_on(&id, regions, attempt),
+                Unfinished::Prepared { attempt } => self.owes_perhaps(&id, regions, attempt),
             }
         }
         self.owing.knows_all();
@@ -119,7 +123,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
     /// Answers for the pages again; a memory that cannot be read is owed all
     /// the same, and tried until it can. One that is no more is owed no
     /// longer: the other worker hears so, and the machine there is lost.
-    fn owes_on(self: &Arc<Self>, id: &MachineId, regions: Vec<Placed>, attempt: String) {
+    pub(super) fn owes_on(self: &Arc<Self>, id: &MachineId, regions: Vec<Placed>, attempt: String) {
         if self.parts.memory.is_gone(&memory_name(id)) {
             tracing::error!(%id, "the memory of a machine that moved is no more, and this worker still owed pages of it: they are lost");
             self.finished(id);
@@ -195,6 +199,9 @@ mod tests {
                 attempt: "m-1".into(),
             },
             Unfinished::Owed {
+                attempt: "m-1".into(),
+            },
+            Unfinished::Prepared {
                 attempt: "m-1".into(),
             },
         ] {

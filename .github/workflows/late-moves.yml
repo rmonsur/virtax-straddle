@@ -3,7 +3,7 @@ name: late moves
 
 on:
   push:
-    branches: [entry]
+    branches: [entry, drain-obligation]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 

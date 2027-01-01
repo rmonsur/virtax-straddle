@@ -200,6 +200,7 @@ pub(crate) async fn answer(local: &Local, request: Request) -> anyhow::Result<Ve
                         held_still_at_most: None,
                         ended: None,
                         arriving: None,
+                        owed: None,
                         begin,
                     },
                 );
@@ -437,6 +438,7 @@ pub(crate) async fn answer(local: &Local, request: Request) -> anyhow::Result<Ve
                         held_still_at_most: None,
                         ended: None,
                         arriving: None,
+                        owed: None,
                         begin,
                     },
                 );

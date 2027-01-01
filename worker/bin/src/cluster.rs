@@ -468,6 +468,16 @@ pub trait Cluster: Send + Sync + 'static {
         }
     }
 
+    /// Says that every page of `machine` is on this worker, so that the one
+    /// it moved from under `attempt` may be drained.
+    fn released(
+        &self,
+        _machine: &MachineId,
+        _attempt: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
     fn triggered(
         &self,
         _of: &crate::triggers::Subject,
@@ -577,6 +587,12 @@ impl Local {
     #[cfg(test)]
     pub fn at_the_eleventh_rules(&self) {
         self.rules.store(11, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Has the cluster at the thirteenth rules from now on.
+    #[cfg(test)]
+    pub fn at_the_thirteenth_rules(&self) {
+        self.rules.store(13, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Has this worker's view keep `volume`'s chain as `frozen` under
@@ -952,6 +968,25 @@ impl Cluster for Local {
                 "cannot keep the state: {error:#}"
             ))),
         }
+    }
+
+    async fn released(&self, machine: &MachineId, attempt: &str) -> Result<(), String> {
+        let here = self.node.clone();
+        self.change(|state| {
+            let found = state.machines.get_mut(machine);
+            let found = found.filter(|found| found.on.as_ref() == Some(&here));
+            let found = found.ok_or_else(|| String::from("the machine is not on this worker"))?;
+            if found
+                .owed
+                .as_ref()
+                .is_some_and(|owed| owed.attempt != attempt)
+            {
+                return Err(String::from("its memory is owed under another attempt"));
+            }
+            found.owed = None;
+            Ok(())
+        })
+        .map_err(|error| format!("cannot keep the state: {error:#}"))?
     }
 
     async fn lend(&self, layer: &AnyLayer, count: u32, returns: u32) -> Vec<Placed> {

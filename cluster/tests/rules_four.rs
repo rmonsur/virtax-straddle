@@ -244,6 +244,7 @@ impl Log {
             }],
             incarnation: 0,
             sequence: 0,
+            owes: String::new(),
         }));
         self.copy(i, 2);
         self.capture(i, 2);

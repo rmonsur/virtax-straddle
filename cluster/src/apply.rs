@@ -216,6 +216,7 @@ failures! {
     proto::KeyTooLong => "virtax.cluster.KeyTooLong", Invalid, "the change makes something whose key is longer than a node can keep";
     proto::NotItsVolume => "virtax.cluster.NotItsVolume", Forbidden, "only the worker that has a volume reports what is written to it";
     proto::NotSwitched => "virtax.cluster.NotSwitched", Conflict, "the cluster is not as the switch expects it: the machine stays where it is";
+    proto::NotOwed => "virtax.cluster.NotOwed", Conflict, "no memory of the machine is owed under that attempt";
     proto::RunsThere => "virtax.cluster.RunsThere", Conflict, "the worker the machine moved to runs it";
     proto::NotArriving => "virtax.cluster.NotArriving", Conflict, "the machine is not between two workers";
     proto::CannotFollow => "virtax.cluster.CannotFollow", Conflict, "the node's build cannot apply the rules the cluster has agreed to";
@@ -972,6 +973,7 @@ fn applied(state: &mut State, change: Change) -> Applied {
         Change::CaptureMachine(change) => capture(state, change),
         Change::MoveMachine(change) => move_machine(state, change),
         Change::Switch(change) => switch::switch(state, change),
+        Change::Released(change) => owed::released(state, &change),
         Change::ResizeMachine(change) => resize(state, change),
         Change::PlugDevice(change) => plug(state, change),
         Change::UnplugDevice(change) => unplug(state, change),
@@ -1164,7 +1166,11 @@ fn change_machine<T>(
     change: impl FnOnce(&mut proto::Placed) -> T,
 ) -> Result<T, Refusal> {
     let Ok(made) = state
-        .update::<Machines, T>(&String::from(id), change)
+        .update::<Machines, T>(&String::from(id), |machine| {
+            let made = change(machine);
+            owed::settle(machine);
+            made
+        })
         .ok_or_else(|| no_such_machine(id))?;
     Ok(made)
 }
@@ -1358,12 +1364,11 @@ fn settle_drains(state: &mut State) {
     {
         return;
     }
-    let machines = state.table::<Machines>();
     let drained: Vec<String> = state
         .table::<Members>()
         .on::<crate::state::MemberByMembership>(&draining)
         .filter_map(member_name)
-        .filter(|name| machines.count::<MachineOn>(&String::from(*name)) == 0)
+        .filter(|name| owed::nothing_held(state, name))
         .map(String::from)
         .collect();
     for node in drained {
@@ -3889,7 +3894,7 @@ fn move_machine(state: &mut State, change: proto::MoveMachine) -> Applied {
     }
     settled(state, &change.machine)?;
     let machine = machine_at(state, &change.machine)?;
-    if crate::rules::ninth(state) && machine.arriving.is_some() {
+    if (crate::rules::ninth(state) && machine.arriving.is_some()) || machine.owed.is_some() {
         return Err(on_its_way(machine));
     }
     if !change.draining.is_empty() {
@@ -6218,6 +6223,7 @@ mod room;
 /// The size of the pieces the cluster hands a pool volume out in, one to a worker at a time.
 pub use room::PIECE as POOL_PIECE;
 pub use room::no_piece;
+pub mod owed;
 #[cfg(test)]
 mod room_tests;
 mod switch;

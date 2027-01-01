@@ -823,6 +823,7 @@ fn lone_machine(state: &mut State, id: &str, point: Option<&str>) {
             held_still_at_most: None,
             ended: None,
             arriving: None,
+            owed: None,
         },
     );
 }
@@ -893,6 +894,7 @@ fn the_same_begin_encoded_in_another_order_is_the_same_thing_asked() {
         held_still_at_most: None,
         ended: None,
         arriving: None,
+        owed: None,
     };
     assert_eq!(
         super::super::asked(&machine(one)),

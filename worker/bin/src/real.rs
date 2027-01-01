@@ -830,6 +830,7 @@ fn switch_wire(switch: &crate::state::Switch, incarnation: u64, sequence: u64) -
             .collect(),
         incarnation,
         sequence,
+        owes: switch.owes.clone().unwrap_or_default(),
     }
 }
 
@@ -2815,6 +2816,30 @@ impl Cluster for Real {
         }
     }
 
+    async fn released(&self, machine: &MachineId, attempt: &str) -> Result<(), String> {
+        let change = cluster::Change {
+            change: Some(cluster::change::Change::Released(cluster::Released {
+                machine: machine.0.clone(),
+                by: self.node().0.clone(),
+                attempt: attempt.to_owned(),
+            })),
+        };
+        let proposer = Arc::clone(self.cluster.proposer());
+        let (at, outcome) = proposer
+            .propose(change)
+            .await
+            .map_err(|error| format!("the cluster did not take it: {error}"))?;
+        if let Err(held) = self.cluster.repository().reached(at).await {
+            tracing::warn!(%machine, at = at.0, "that its memory came is decided by control's answer alone: {held}");
+        }
+        self.changed.send_modify(|generation| *generation += 1);
+        match outcome {
+            Some(virtax_cluster::apply::Outcome::Done(_)) => Ok(()),
+            Some(virtax_cluster::apply::Outcome::Refused(refusal)) => Err(refusal.reason),
+            None => Err(String::from("the cluster did not say how it decided")),
+        }
+    }
+
     async fn triggered(
         &self,
         of: &crate::triggers::Subject,
@@ -3314,6 +3339,10 @@ fn machine_of(
             .arriving
             .as_ref()
             .map(|arriving| NodeName::from(arriving.from.as_str())),
+        owed: placed.owed.as_ref().map(|owed| state::Owed {
+            from: NodeName::from(owed.from.as_str()),
+            attempt: owed.attempt.clone(),
+        }),
         begin: begun.map(|begun| begun.bytes),
         regions: agreed
             .table::<virtax_cluster::state::Regions>()

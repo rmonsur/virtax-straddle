@@ -12,6 +12,7 @@ fn switch_of_nothing() -> crate::state::Switch {
         from: "worker-1".into(),
         to: "worker-0".into(),
         volumes: Vec::new(),
+        owes: None,
     }
 }
 
